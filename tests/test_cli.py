@@ -3,7 +3,8 @@ import pytest
 import test_pipeline
 from fakes import FakeLB
 from music_recommander import cli
-from music_recommander.db import connect
+from music_recommander.db import connect, migrate
+from music_recommander.pipeline import create_run
 
 
 @pytest.fixture
@@ -126,3 +127,42 @@ def test_cli_serve_starts_scheduler_and_web_app(monkeypatch, tmp_path):
     assert scheduler.events == ["start", "shutdown"]
     assert (tmp_path / "app.db").exists()
     assert not built["runner"].is_running()
+
+
+def _stale_run(conn_path):
+    conn = connect(conn_path)
+    migrate(conn)
+    run_id = create_run(conn, "scheduled", 1, 100)
+    conn.close()
+    return run_id
+
+
+def _status(conn_path, run_id):
+    conn = connect(conn_path)
+    try:
+        return tuple(conn.execute("SELECT status, error FROM runs WHERE id = ?", (run_id,)).fetchone())
+    finally:
+        conn.close()
+
+
+def test_cli_serve_fails_stale_runs_before_scheduler_starts(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    stale = _stale_run(tmp_path / "app.db")
+    seen = {}
+
+    def build_scheduler(runner, settings):
+        seen["status"] = _status(tmp_path / "app.db", stale)
+        return FakeScheduler()
+
+    monkeypatch.setattr(cli, "build_scheduler", build_scheduler)
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, host, port: None)
+    assert cli.main(["serve"]) == 0
+    assert seen["status"] == ("failed", "interrupted (process restarted)")
+
+
+def test_cli_run_fails_stale_runs(env, monkeypatch, capsys):
+    env.mkdir(parents=True)
+    stale = _stale_run(env / "app.db")
+    monkeypatch.setattr(cli, "build_deps", fake_build_deps({}))
+    assert cli.main(["run"]) == 0
+    assert _status(env / "app.db", stale) == ("failed", "interrupted (process restarted)")

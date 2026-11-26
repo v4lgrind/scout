@@ -13,7 +13,7 @@ import uvicorn
 
 from . import APP_NAME
 from .db import connect, migrate
-from .pipeline import RunResult, build_deps, run_generation
+from .pipeline import RunResult, build_deps, fail_stale_runs, run_generation
 from .scheduler import Runner, build_scheduler
 from .settings import Settings
 from .web.app import create_app
@@ -79,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = connect(data_dir / "app.db")
     migrate(conn)
+    # Any run still 'running' belongs to a process that no longer exists.
+    fail_stale_runs(conn, int(time.time()))
     if args.command == "serve":
         return _serve(conn, args.host, args.port)
 

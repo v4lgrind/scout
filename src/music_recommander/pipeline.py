@@ -58,6 +58,7 @@ KNOWN_ARTISTS = 13
 PLAYED_TITLES = 40
 LB_DOWN_WARNING = "ListenBrainz unavailable, using local history"
 LIBRARY_DOWN_WARNING = "Library unavailable, verdicts postponed"
+INTERRUPTED_ERROR = "interrupted (process restarted)"
 
 
 @dataclass
@@ -139,6 +140,18 @@ def create_run(conn: sqlite3.Connection, trigger: str, attempt: int, now_ts: int
     conn.commit()
     assert cur.lastrowid is not None
     return cur.lastrowid
+
+
+def fail_stale_runs(conn: sqlite3.Connection, now_ts: int) -> int:
+    """Mark runs left 'running' by a previous process as failed; return how many."""
+    cur = conn.execute(
+        "UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE status = 'running'",
+        (INTERRUPTED_ERROR, now_ts),
+    )
+    conn.commit()
+    if cur.rowcount:
+        logger.warning("Marked %s interrupted run(s) as failed", cur.rowcount)
+    return cur.rowcount
 
 
 def _set_stage(conn: sqlite3.Connection, run_id: int, stage: str) -> None:

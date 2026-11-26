@@ -11,7 +11,7 @@ from music_recommander.listenbrainz import ListenBrainzUnavailable
 from music_recommander.llm import LLMError
 from music_recommander.models import LibTrack, Listen, Recommendation, TitleHint
 from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
-from music_recommander.pipeline import Deps, build_deps, create_run, run_generation
+from music_recommander.pipeline import Deps, build_deps, create_run, fail_stale_runs, run_generation
 from music_recommander.prompting import load_prompts
 from music_recommander.settings import Settings
 
@@ -257,3 +257,18 @@ def test_deps_close_closes_owned_http_client(conn):
     deps.http = httpx.Client()
     deps.close()
     assert deps.http.is_closed
+
+
+def test_fail_stale_runs_marks_running_runs_interrupted(conn):
+    running = create_run(conn, "scheduled", 1, 100)
+    done = create_run(conn, "manual", 1, 50)
+    conn.execute("UPDATE runs SET status = 'success', finished_at = 60 WHERE id = ?", (done,))
+    conn.commit()
+
+    assert fail_stale_runs(conn, 500) == 1
+
+    row = conn.execute("SELECT status, error, finished_at FROM runs WHERE id = ?", (running,)).fetchone()
+    assert tuple(row) == ("failed", "interrupted (process restarted)", 500)
+    row = conn.execute("SELECT status, error, finished_at FROM runs WHERE id = ?", (done,)).fetchone()
+    assert tuple(row) == ("success", None, 60)
+    assert fail_stale_runs(conn, 600) == 0
