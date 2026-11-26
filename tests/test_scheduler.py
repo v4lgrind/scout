@@ -230,3 +230,14 @@ def test_runner_now_with_bad_timezone_uses_default(conn):
     _store_bad_schedule(conn)
     s = Settings.load(conn, {})
     assert str(Runner(lambda: None, lambda: s).now().tzinfo) == "Europe/Paris"
+
+
+def test_jobs_tolerate_late_scheduler(conn):
+    s = make_settings(conn)
+    runner = Runner(lambda: None, lambda: s)
+    scheduler = build_scheduler(runner, s)
+    runner.schedule_retry(datetime.now(UTC) + timedelta(hours=1), 2)
+    for job_id in ("weekly", "retry-2"):
+        job = scheduler.get_job(job_id)
+        assert job.misfire_grace_time == 6 * 3600
+        assert job.coalesce is True

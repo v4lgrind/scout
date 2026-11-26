@@ -19,6 +19,8 @@ from .settings import Settings
 logger = logging.getLogger(__name__)
 
 WEEKLY_JOB = "weekly"
+# A late scheduler (sleeping host, slow start) still runs the job, once, within 6 hours.
+JOB_OPTIONS = {"misfire_grace_time": 6 * 3600, "coalesce": True}
 PLAYLIST_URL = "https://listenbrainz.org/playlist/"
 
 Notifier = Callable[[Settings, str, str], bool]
@@ -56,6 +58,7 @@ class Runner:
                 args=[attempt],
                 id=f"retry-{attempt}",
                 replace_existing=True,
+                **JOB_OPTIONS,
             )
 
         self.schedule_retry = schedule
@@ -167,7 +170,9 @@ def _weekly_trigger(settings: Settings) -> CronTrigger:
 
 def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone=ZoneInfo(str(settings.get("timezone"))))
-    scheduler.add_job(runner.scheduled_attempt, _weekly_trigger(settings), id=WEEKLY_JOB)
+    scheduler.add_job(
+        runner.scheduled_attempt, _weekly_trigger(settings), id=WEEKLY_JOB, **JOB_OPTIONS
+    )
     runner.attach(scheduler)
     return scheduler
 
