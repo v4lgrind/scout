@@ -8,5 +8,10 @@ These are recordings by artists the listener already knows: keep the same artist
 {% endif %}
 
 For each rejected item, give ONE replacement for the same seed, following all
-the rules. Do not reuse any rejected artist or any of these accepted artists:
+the rules.
+{% if known_mode %}
+Do not use any of these accepted artists:
+{% else %}
+Do not reuse any rejected artist or any of these accepted artists:
+{% endif %}
 {{ accepted_artists }}

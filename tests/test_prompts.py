@@ -66,3 +66,11 @@ def test_render_replacement_new_mode_no_titles():
     assert "keep the same artist" not in out
     assert "(no title)" in out
     assert all(v in out for v in REASON_TEXT.values())
+
+
+def test_replacement_known_mode_allows_same_artist():
+    known = render_replacement(load_prompts(), [rej()], ["Other"], "known")
+    assert "rejected artist" not in known
+    assert "Do not use any of these accepted artists:\nOther" in known
+    new = render_replacement(load_prompts(), [rej()], ["Other"], "new")
+    assert "Do not reuse any rejected artist or any of these accepted artists:\nOther" in new
