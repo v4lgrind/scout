@@ -1,0 +1,95 @@
+"""Resolve LLM proposals to MusicBrainz artists and recordings."""
+
+import re
+from collections import defaultdict
+
+from .listenbrainz import ListenBrainzClient, ListenBrainzError
+from .models import ResolvedArtist, TitleHint, Track
+from .musicbrainz import MusicBrainzClient
+from .normalize import norm_name, norm_title
+
+_DECADE = re.compile(r"(\d{4})'?s", re.IGNORECASE)
+
+
+def _decade_start(decade: str) -> int | None:
+    m = _DECADE.fullmatch(decade.strip())
+    return int(m.group(1)) if m else None
+
+
+def resolve_artist(
+    mb: MusicBrainzClient, name: str, country: str, decade: str
+) -> ResolvedArtist | None:
+    wanted = norm_name(name)
+    matches = [
+        c
+        for c in mb.search_artists(name)
+        if norm_name(c.name) == wanted or wanted in {norm_name(a) for a in c.aliases}
+    ]
+    if not matches:
+        return None
+    start = _decade_start(decade)
+
+    def key(c) -> tuple[int, int]:
+        points = 0
+        if country and c.country == country.upper():
+            points += 2
+        if (
+            start is not None
+            and c.begin_year is not None
+            and c.begin_year <= start + 9
+            and (c.end_year is None or c.end_year >= start)
+        ):
+            points += 1
+        return (points, c.score)
+
+    best = max(matches, key=key)  # max keeps the first of equal keys
+    return ResolvedArtist(best.mbid, best.name)
+
+
+def resolve_title(
+    mb: MusicBrainzClient, artist: ResolvedArtist, titles: list[TitleHint]
+) -> Track | None:
+    for hint in titles:
+        wanted = norm_title(hint.title)
+        matches = [
+            r
+            for r in mb.search_recordings(artist.mbid, hint.title)
+            if norm_title(r.title) == wanted and artist.mbid in r.artist_mbids
+        ]
+        if not matches:
+            continue
+        album = norm_title(hint.album) if hint.album else ""
+        on_album = [
+            r
+            for r in matches
+            if album and album in {norm_title(t) for t in r.release_titles}
+        ]
+        best = max(on_album or matches, key=lambda r: r.score)
+        return Track(artist.mbid, artist.name, best.mbid, best.title)
+    return None
+
+
+def popular_track(
+    lb: ListenBrainzClient,
+    mb: MusicBrainzClient,
+    artist: ResolvedArtist,
+    exclude_mbids: set[str],
+    exclude_titles: set[str],
+) -> Track | None:
+    try:
+        popular = lb.top_recordings_for_artist(artist.mbid)
+    except ListenBrainzError:
+        popular = []
+    for p in popular:
+        if p.recording_mbid not in exclude_mbids and norm_title(p.title) not in exclude_titles:
+            return Track(artist.mbid, artist.name, p.recording_mbid, p.title)
+
+    groups: dict[str, list] = defaultdict(list)  # insertion order = first seen
+    for r in mb.browse_recordings(artist.mbid):
+        n = norm_title(r.title)
+        if n not in exclude_titles and r.mbid not in exclude_mbids:
+            groups[n].append(r)
+    if not groups:
+        return None
+    best = max(groups.values(), key=len)  # max keeps the first of equal sizes
+    return Track(artist.mbid, artist.name, best[0].mbid, best[0].title)

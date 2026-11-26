@@ -1,0 +1,127 @@
+from fakes import FakeLB, FakeMB
+from music_recommander.listenbrainz import PopularRecording
+from music_recommander.models import ResolvedArtist, TitleHint
+from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
+from music_recommander.resolver import popular_track, resolve_artist, resolve_title
+
+ART = ResolvedArtist("a1", "Radiohead")
+
+
+def artist(mbid, name, score=100, country=None, begin=None, end=None, aliases=()):
+    return ArtistCandidate(mbid, name, score, country, begin, end, tuple(aliases))
+
+
+def rec(mbid, title, score=100, artists=("a1",), releases=()):
+    return RecordingCandidate(mbid, title, score, tuple(artists), tuple(releases))
+
+
+def test_homonyms_disambiguated_by_country_and_decade():
+    mb = FakeMB(
+        artists={
+            "Nirvana": [
+                artist("gb", "Nirvana", 100, "GB", 1965, 1972),
+                artist("us", "Nirvana", 90, "US", 1987, 1994),
+            ]
+        }
+    )
+    assert resolve_artist(mb, "Nirvana", "US", "1990s").mbid == "us"
+    assert resolve_artist(mb, "Nirvana", "", "1960's").mbid == "gb"
+
+
+def test_score_breaks_ties_without_hints():
+    mb = FakeMB(artists={"X": [artist("lo", "X", 50), artist("hi", "X", 90)]})
+    assert resolve_artist(mb, "X", "", "").mbid == "hi"
+
+
+def test_no_exact_name_match_returns_none():
+    mb = FakeMB(artists={"Nirvana": [artist("uk", "Nirvana UK")]})
+    assert resolve_artist(mb, "Nirvana", "", "") is None
+
+
+def test_alias_match():
+    mb = FakeMB(
+        artists={"Sigur Ros": [artist("s", "Sigur Rós", aliases=["Sigur Ros"])]}
+    )
+    assert resolve_artist(mb, "Sigur Ros", "", "") == ResolvedArtist("s", "Sigur Rós")
+
+
+def test_title_found_prefers_album():
+    mb = FakeMB(
+        recordings={
+            ("a1", "Creep"): [
+                rec("r1", "Creep", 100, releases=["Best Of"]),
+                rec("r2", "Creep", 80, releases=["Pablo Honey"]),
+            ]
+        }
+    )
+    track = resolve_title(mb, ART, [TitleHint(title="Creep", album="Pablo Honey")])
+    assert track is not None and track.recording_mbid == "r2"
+    assert track.artist_name == "Radiohead" and track.title == "Creep"
+
+
+def test_title_without_album_match_picks_highest_score():
+    mb = FakeMB(
+        recordings={
+            ("a1", "Creep"): [rec("r1", "Creep", 70), rec("r2", "Creep", 95)]
+        }
+    )
+    assert resolve_title(mb, ART, [TitleHint(title="Creep")]).recording_mbid == "r2"
+
+
+def test_title_requires_artist_and_title_match():
+    mb = FakeMB(
+        recordings={
+            ("a1", "Creep"): [
+                rec("r1", "Creep", artists=("other",)),
+                rec("r2", "Creeps"),
+            ]
+        }
+    )
+    assert resolve_title(mb, ART, [TitleHint(title="Creep")]) is None
+
+
+def test_title_first_matching_hint_wins():
+    mb = FakeMB(
+        recordings={
+            ("a1", "Nope"): [],
+            ("a1", "Creep"): [rec("r1", "Creep")],
+            ("a1", "Karma Police"): [rec("r2", "Karma Police")],
+        }
+    )
+    hints = [TitleHint(title="Nope"), TitleHint(title="Creep"), TitleHint(title="Karma Police")]
+    assert resolve_title(mb, ART, hints).recording_mbid == "r1"
+
+
+def test_title_not_found_returns_none():
+    assert resolve_title(FakeMB(), ART, [TitleHint(title="Creep")]) is None
+
+
+def test_popular_first_non_excluded():
+    a = PopularRecording("ra", "A", 10)
+    b = PopularRecording("rb", "B", 5)
+    lb = FakeLB(popular={"a1": [a, b]})
+    track = popular_track(lb, FakeMB(), ART, {"ra"}, set())
+    assert track is not None and track.recording_mbid == "rb"
+    assert track.artist_mbid == "a1" and track.title == "B"
+    # excluded by title norm
+    track = popular_track(lb, FakeMB(), ART, set(), {"a"})
+    assert track.recording_mbid == "rb"
+
+
+def test_browse_fallback_most_frequent():
+    lb = FakeLB(raise_popular=True)
+    mb = FakeMB(
+        browse={"a1": [rec("1", "A"), rec("2", "C"), rec("3", "C")]}
+    )
+    track = popular_track(lb, mb, ART, set(), set())
+    assert track.title == "C" and track.recording_mbid == "2"
+
+    mb = FakeMB(
+        browse={"a1": [rec("1", "A"), rec("2", "B"), rec("3", "B"), rec("4", "C")]}
+    )
+    track = popular_track(lb, mb, ART, set(), {"b"})
+    assert track.title == "A"
+
+
+def test_nothing_available_returns_none():
+    assert popular_track(FakeLB(), FakeMB(), ART, set(), set()) is None
