@@ -1,0 +1,12 @@
+Some of your previous recommendations could not be used:
+{% for r in rejected %}
+- seed: {{ r.seed }} | proposed: {{ r.artist }} — {{ r.titles }} | rejected because: {{ r.reason }}
+{% endfor %}
+(reasons: {{ reasons_legend }})
+{% if known_mode %}
+These are recordings by artists the listener already knows: keep the same artist and suggest a different recording they have not played.
+{% endif %}
+
+For each rejected item, give ONE replacement for the same seed, following all
+the rules. Do not reuse any rejected artist or any of these accepted artists:
+{{ accepted_artists }}

@@ -1,0 +1,103 @@
+import json
+
+import httpx
+import pytest
+import respx
+
+from music_recommander.llm import LLMClient, LLMError
+
+BASE = "http://llm.test/v1"
+GOOD = {
+    "recommendations": [
+        {
+            "seed": "Radiohead",
+            "artist": "Grandaddy",
+            "country": "US",
+            "active_decade": "2000s",
+            "titles": [{"title": "The Crystal Lake", "album": "The Sophtware Slump"}],
+            "reason": "close",
+            "confidence": "high",
+        }
+    ]
+}
+
+
+def completion(content: str) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+def client(**kw) -> LLMClient:
+    return LLMClient(httpx.Client(), BASE, "m", **kw)
+
+
+@respx.mock
+def test_recommend_parses_valid_response():
+    route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion(json.dumps(GOOD)))
+    recs = client().recommend("sys", "usr")
+    assert [r.artist for r in recs] == ["Grandaddy"]
+    req = route.calls[0].request
+    body = json.loads(req.content)
+    assert body["response_format"]["type"] == "json_schema"
+    assert body["temperature"] == 0.5
+    assert body["messages"][0] == {"role": "system", "content": "sys"}
+    assert "authorization" not in req.headers
+
+
+@respx.mock
+def test_api_key_sent_as_bearer():
+    route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion(json.dumps(GOOD)))
+    client(api_key="k").recommend("s", "u")
+    assert route.calls[0].request.headers["authorization"] == "Bearer k"
+
+
+@respx.mock
+def test_strips_code_fences():
+    respx.post(f"{BASE}/chat/completions").mock(
+        return_value=completion("```json\n" + json.dumps(GOOD) + "\n```")
+    )
+    assert len(client().recommend("s", "u")) == 1
+
+
+@respx.mock
+def test_invalid_then_valid_retries_once():
+    route = respx.post(f"{BASE}/chat/completions").mock(
+        side_effect=[completion("sure! here"), completion(json.dumps(GOOD))]
+    )
+    assert len(client().recommend("s", "u")) == 1
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_twice_invalid_raises():
+    route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion("nope"))
+    with pytest.raises(LLMError):
+        client().recommend("s", "u")
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_schema_violation_raises():
+    bad = json.dumps({"recommendations": [{"seed": "x"}]})
+    respx.post(f"{BASE}/chat/completions").mock(return_value=completion(bad))
+    with pytest.raises(LLMError):
+        client().recommend("s", "u")
+
+
+@respx.mock
+def test_connection_error_raises_llmerror():
+    respx.post(f"{BASE}/chat/completions").mock(side_effect=httpx.ConnectError("down"))
+    with pytest.raises(LLMError):
+        client().recommend("s", "u")
+
+
+@respx.mock
+def test_http_error_raises_llmerror():
+    respx.post(f"{BASE}/chat/completions").mock(return_value=httpx.Response(500))
+    with pytest.raises(LLMError):
+        client().recommend("s", "u")
+
+
+@respx.mock
+def test_list_models():
+    respx.get(f"{BASE}/models").mock(return_value=httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}]}))
+    assert client().list_models() == ["a", "b"]

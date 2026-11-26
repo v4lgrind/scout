@@ -1,0 +1,9 @@
+The listener already enjoys the artists below. For each one, suggest ONE
+recording they have NOT played yet. Never suggest a title from the
+"already played" list. If you are not sure of an exact title, return an empty
+"titles" list.
+Set both "seed" and "artist" to the artist's name exactly as written below.
+
+{% for a in artists %}
+- {{ a.name }} — already played: {{ a.played }}
+{% endfor %}
