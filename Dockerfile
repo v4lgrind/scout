@@ -14,7 +14,8 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 RUN useradd --uid 1000 --create-home app && mkdir /data && chown app:app /data
-USER app
+# Starts as root only to fix the data directory's owner, then runs as app (uid 1000).
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 VOLUME /data
 EXPOSE 8080
@@ -22,4 +23,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
 
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["music-recommander", "serve"]

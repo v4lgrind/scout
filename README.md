@@ -40,6 +40,8 @@ docker compose up -d
 
 Data (SQLite database) lives in `./data`, mounted at `/data`. The web UI listens on port 8080.
 
+The container starts as root only to create `/data` and give it to the `app` user (uid 1000), then drops privileges and runs as that user, so a `./data` folder created by Docker as root works out of the box. To run as another user from the start, set `user: "1000:1000"` (or your own uid:gid) in the compose file; the data folder must then already be writable by that user.
+
 ## First run
 
 1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then enter your ListenBrainz username and token, the LLM URL and model, and optionally Jellyfin and Apprise.
