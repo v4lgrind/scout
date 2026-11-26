@@ -159,8 +159,27 @@ class Settings:
         return all(self.has(k) for k in ("jellyfin_url", "jellyfin_api_key", "jellyfin_user"))
 
 
+def llm_server_changed(current: Settings, updates: dict[str, str]) -> bool:
+    """Whether saving ``updates`` points the LLM client at another server."""
+    if "llm_base_url" not in updates or current.is_locked("llm_base_url"):
+        return False
+    new = updates["llm_base_url"].strip() or FIELD_BY_KEY["llm_base_url"].default or ""
+    old = str(current.get("llm_base_url") or "")
+    return new.rstrip("/") != old.rstrip("/")
+
+
+def keeps_llm_key(current: Settings, updates: dict[str, str]) -> bool:
+    """Whether the current LLM API key still applies after ``updates``: a stored key only
+    ever goes to the server it was entered for, unless a new key is typed with it."""
+    if current.is_locked("llm_api_key") or updates.get("llm_api_key", "").strip():
+        return True
+    return not llm_server_changed(current, updates)
+
+
 def save_settings(conn: sqlite3.Connection, current: Settings, updates: dict[str, str]) -> dict[str, str]:
     """Store valid updates; return rejected key -> error message."""
+    if not keeps_llm_key(current, updates):
+        conn.execute("DELETE FROM settings WHERE key = 'llm_api_key'")
     errors: dict[str, str] = {}
     for key, value in updates.items():
         field = FIELD_BY_KEY.get(key)

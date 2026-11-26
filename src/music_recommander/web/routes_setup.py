@@ -17,7 +17,7 @@ from ..i18n import t
 from ..listenbrainz import ListenBrainzClient
 from ..llm import LLMClient, LLMError
 from ..scheduler import reschedule
-from ..settings import FIELD_BY_KEY, FIELDS, Settings, save_settings
+from ..settings import FIELD_BY_KEY, FIELDS, Settings, keeps_llm_key, save_settings
 from . import load_settings, render
 from .auth import (
     MIN_PASSWORD_LENGTH,
@@ -211,7 +211,8 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
         if name is None or name.casefold() != lb_user.casefold():
             errors["listenbrainz_token"] = t("setup.error.lb_token")
     llm_url = value("llm_base_url")
-    if llm_url and _models(state.http_factory, llm_url, value("llm_api_key")) is None:
+    llm_key = value("llm_api_key") if keeps_llm_key(settings, updates) else ""
+    if llm_url and _models(state.http_factory, llm_url, llm_key) is None:
         errors["llm_base_url"] = t("setup.error.llm")
 
     if not errors:

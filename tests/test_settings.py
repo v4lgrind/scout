@@ -151,3 +151,39 @@ def test_invalid_stored_schedule_values_fall_back_to_default(conn):
     )
     s = Settings.load(conn, {})
     assert [s.get(k) for k in SCHEDULE_BAD] == ["sun", "21:00", "Europe/Paris", "mon", "04:00"]
+
+
+def _store_llm(conn, url="http://a.test/v1", key="sk-old"):
+    save_settings(conn, Settings.load(conn, {}), {"llm_base_url": url, "llm_api_key": key})
+
+
+def test_llm_key_cleared_when_server_changes_without_new_key(conn):
+    _store_llm(conn)
+    save_settings(conn, Settings.load(conn, {}), {"llm_base_url": "http://b.test/v1", "llm_api_key": ""})
+    s = Settings.load(conn, {})
+    assert s.get("llm_base_url") == "http://b.test/v1" and s.get("llm_api_key") is None
+
+
+def test_llm_key_cleared_when_server_reset_to_default(conn):
+    _store_llm(conn)
+    save_settings(conn, Settings.load(conn, {}), {"llm_base_url": ""})
+    assert Settings.load(conn, {}).get("llm_api_key") is None
+
+
+def test_llm_key_kept_for_same_server(conn):
+    _store_llm(conn)
+    save_settings(conn, Settings.load(conn, {}), {"llm_base_url": "http://a.test/v1/", "llm_api_key": ""})
+    save_settings(conn, Settings.load(conn, {}), {"llm_model": "m"})
+    assert Settings.load(conn, {}).get("llm_api_key") == "sk-old"
+
+
+def test_llm_key_replaced_when_server_changes_with_new_key(conn):
+    _store_llm(conn)
+    save_settings(conn, Settings.load(conn, {}), {"llm_base_url": "http://b.test/v1", "llm_api_key": "sk-new"})
+    assert Settings.load(conn, {}).get("llm_api_key") == "sk-new"
+
+
+def test_env_llm_key_untouched_by_server_change(conn):
+    s = Settings.load(conn, {"LLM_API_KEY": "sk-env"})
+    save_settings(conn, s, {"llm_base_url": "http://b.test/v1"})
+    assert Settings.load(conn, {"LLM_API_KEY": "sk-env"}).get("llm_api_key") == "sk-env"

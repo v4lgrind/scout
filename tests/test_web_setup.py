@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from music_recommander.db import kv_get
 from music_recommander.i18n import t
-from music_recommander.settings import FIELDS, Settings
+from music_recommander.settings import FIELDS, Settings, save_settings
 from music_recommander.web import auth, routes_setup
 from music_recommander.web.app import create_app
 from web_helpers import PASSWORD, client_for, configure, csrf, login
@@ -299,3 +299,25 @@ def test_settings_rejects_invalid_schedule_without_rescheduling(conn, monkeypatc
         "sun", "21:00", "Europe/Paris",
     )
     assert calls == []
+
+
+def test_settings_server_change_clears_stored_llm_key(conn):
+    configure(conn, password=None)
+    save_settings(conn, Settings.load(conn, {}), {"llm_api_key": "sk-old"})
+    client = client_for(conn, {"AUTH_DISABLED": "true"})
+    token = csrf(client, "/settings")
+    r = client.post("/settings", data={"csrf": token, "llm_base_url": "http://other.test/v1", "llm_api_key": ""})
+    assert r.status_code == 200
+    s = Settings.load(conn, {})
+    assert s.get("llm_base_url") == "http://other.test/v1" and s.get("llm_api_key") is None
+
+
+def test_setup_server_change_never_sends_and_clears_stored_llm_key(conn, services):
+    save_settings(conn, Settings.load(conn, {}), {"llm_base_url": LLM_URL, "llm_api_key": "sk-old"})
+    other = services.get("http://other.test/v1/models").respond(json={"data": [{"id": "m1"}]})
+    client = client_for(conn)
+    form = setup_form(csrf(client, "/setup"), llm_base_url="http://other.test/v1", llm_api_key="")
+    r = client.post("/setup", data=form)
+    assert r.status_code == 303
+    assert "authorization" not in other.calls.last.request.headers
+    assert Settings.load(conn, {}).get("llm_api_key") is None
