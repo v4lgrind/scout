@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}{{ t("settings.title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("settings.title") }}</h1>
+{% if saved %}<p class="notice" role="status">{{ t("settings.saved") }}</p>{% endif %}
+{% if errors %}<p class="error" role="alert">{{ t("settings.error.summary") }}</p>{% endif %}
+{% if errors.schedule %}<p class="error">{{ errors.schedule }}</p>{% endif %}
+<form method="post" action="/settings" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for group, fields in groups %}
+  <fieldset>
+    <legend>{{ t("group." ~ group) }}</legend>
+    {% for f in fields %}{{ field(f) }}{% endfor %}
+  </fieldset>
+  {% endfor %}
+  <button type="submit">{{ t("settings.submit") }}</button>
+</form>
+{% endblock %}

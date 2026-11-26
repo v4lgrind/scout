@@ -1,0 +1,29 @@
+{# One labelled settings input. Secrets are never given a value. #}
+{% macro field(f, datalist=None) %}
+{% set notes = [] %}
+{% if f.locked %}{% set _ = notes.append(f.key ~ "-locked") %}{% endif %}
+{% if f.error %}{% set _ = notes.append(f.key ~ "-error") %}{% endif %}
+<div class="field{% if f.error %} has-error{% endif %}">
+  <label for="{{ f.key }}">{{ t("field." ~ f.key) }}</label>
+  {% if f.kind == "bool" %}
+  <select id="{{ f.key }}" name="{{ f.key }}"
+    {%- if f.locked %} disabled{% endif %}
+    {%- if notes %} aria-describedby="{{ notes | join(" ") }}"{% endif %}
+    {%- if f.error %} aria-invalid="true"{% endif %}>
+    <option value="true"{% if f.value == "true" %} selected{% endif %}>{{ t("common.yes") }}</option>
+    <option value="false"{% if f.value != "true" %} selected{% endif %}>{{ t("common.no") }}</option>
+  </select>
+  {% else %}
+  <input id="{{ f.key }}" name="{{ f.key }}" type="{{ "password" if f.secret else "text" }}" value="{{ f.value }}"
+    {%- if f.secret %} autocomplete="off"{% endif %}
+    {%- if f.secret and f.is_set %} placeholder="{{ t("settings.secret_unchanged") }}"{% endif %}
+    {%- if f.kind == "int" %} inputmode="numeric"{% elif f.kind == "float" %} inputmode="decimal"{% endif %}
+    {%- if datalist %} list="{{ datalist }}"{% endif %}
+    {%- if f.locked %} disabled{% endif %}
+    {%- if notes %} aria-describedby="{{ notes | join(" ") }}"{% endif %}
+    {%- if f.error %} aria-invalid="true"{% endif %}>
+  {% endif %}
+  {% if f.locked %}<p class="hint" id="{{ f.key }}-locked">{{ t("settings.locked_by_env") }}</p>{% endif %}
+  {% if f.error %}<p class="error" id="{{ f.key }}-error">{{ f.error }}</p>{% endif %}
+</div>
+{% endmacro %}

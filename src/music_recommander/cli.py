@@ -5,13 +5,18 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sqlite3
 import time
 from pathlib import Path
+
+import uvicorn
 
 from . import APP_NAME
 from .db import connect, migrate
 from .pipeline import RunResult, build_deps, run_generation
+from .scheduler import Runner, build_scheduler
 from .settings import Settings
+from .web.app import create_app
 
 logger = logging.getLogger(__name__)
 
@@ -50,19 +55,33 @@ def _print_report(result: RunResult, duration_s: float) -> None:
         print(f"{key}: {value}")
 
 
+def _serve(conn: sqlite3.Connection, host: str, port: int) -> int:
+    def load() -> Settings:
+        return Settings.load(conn, os.environ)
+
+    runner = Runner(deps_factory=lambda: build_deps(conn, load()), settings_loader=load)
+    # Started even before setup: an unconfigured scheduled attempt fails and notifies.
+    scheduler = build_scheduler(runner, load())
+    scheduler.start()
+    try:
+        uvicorn.run(create_app(conn, runner, os.environ, scheduler=scheduler), host=host, port=port)
+    finally:
+        scheduler.shutdown(wait=False)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    if args.command == "serve":
-        print("serve is wired in a later task")
-        return 2
-
     data_dir = Path(os.environ.get("DATA_DIR", "/data"))
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = connect(data_dir / "app.db")
     migrate(conn)
+    if args.command == "serve":
+        return _serve(conn, args.host, args.port)
+
     settings = Settings.load(conn, os.environ)
     if not settings.is_configured():
         raise SystemExit(

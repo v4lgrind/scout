@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ t("login.title") }}{% endblock %}
+{% block nav %}{% endblock %}
+{% block content %}
+<h1>{{ t("login.title") }}</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/login" class="stack">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field">
+    <label for="username">{{ t("login.username") }}</label>
+    <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+  </div>
+  <div class="field">
+    <label for="password">{{ t("login.password") }}</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+  </div>
+  <button type="submit">{{ t("login.submit") }}</button>
+</form>
+{% endblock %}

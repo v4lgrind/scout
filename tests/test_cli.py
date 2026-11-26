@@ -87,3 +87,42 @@ def test_cli_run_closes_deps(env, monkeypatch):
     monkeypatch.setattr(cli, "build_deps", build)
     cli.main(["run"])
     assert closed == [True]
+
+
+class FakeScheduler:
+    def __init__(self):
+        self.events = []
+
+    def start(self):
+        self.events.append("start")
+
+    def shutdown(self, wait=True):
+        self.events.append("shutdown")
+
+
+def test_cli_serve_starts_scheduler_and_web_app(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for key in test_pipeline.ENV:
+        monkeypatch.delenv(key, raising=False)  # serve must start even when unconfigured
+    scheduler = FakeScheduler()
+    built, served = {}, {}
+
+    def build_scheduler(runner, settings):
+        built["runner"] = runner
+        return scheduler
+
+    def run(app, host, port):
+        assert scheduler.events == ["start"]
+        served.update(app=app, host=host, port=port)
+
+    monkeypatch.setattr(cli, "build_scheduler", build_scheduler)
+    monkeypatch.setattr(cli.uvicorn, "run", run)
+
+    assert cli.main(["serve", "--host", "127.0.0.1", "--port", "9999"]) == 0
+
+    assert (served["host"], served["port"]) == ("127.0.0.1", 9999)
+    state = served["app"].state
+    assert state.runner is built["runner"] and state.scheduler is scheduler
+    assert scheduler.events == ["start", "shutdown"]
+    assert (tmp_path / "app.db").exists()
+    assert not built["runner"].is_running()

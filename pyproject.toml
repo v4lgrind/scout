@@ -33,6 +33,10 @@ packages = ["src/music_recommander"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    # starlette's TestClient nags about a not-yet-adopted httpx fork; tests stay on httpx.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
 
 [tool.ruff]
 line-length = 110

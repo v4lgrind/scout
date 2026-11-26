@@ -1,0 +1,264 @@
+import re
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+from fastapi.testclient import TestClient
+
+from music_recommander.db import kv_get, kv_set
+from music_recommander.i18n import t
+from music_recommander.settings import FIELDS, Settings, save_settings
+from music_recommander.web import auth, routes_setup
+from music_recommander.web.app import create_app
+
+LB_VALIDATE = "https://api.listenbrainz.org/1/validate-token"
+LLM_URL = "http://llm.test/v1"
+PASSWORD = "secret-pw"
+TEMPLATES = Path(__file__).parents[1] / "src/music_recommander/web/templates"
+
+
+def client_for(conn, environ=None, scheduler=None):
+    app = create_app(conn, None, environ or {}, scheduler=scheduler)
+    return TestClient(app, follow_redirects=False)
+
+
+def csrf(client, path):
+    page = client.get(path)
+    assert page.status_code == 200, page.text
+    return re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+
+
+def configure(conn, password=PASSWORD):
+    save_settings(
+        conn,
+        Settings.load(conn, {}),
+        {"listenbrainz_user": "alice", "listenbrainz_token": "tok-123", "llm_model": "m1"},
+    )
+    if password:
+        kv_set(conn, auth.PASSWORD_KEY, auth.hash_password(password))
+
+
+def login(client):
+    token = csrf(client, "/login")
+    r = client.post("/login", data={"csrf": token, "username": "admin", "password": PASSWORD})
+    assert r.status_code == 303
+
+
+def setup_form(token, **overrides):
+    data = {
+        "csrf": token,
+        "auth_username": "admin",
+        "password": PASSWORD,
+        "password_confirm": PASSWORD,
+        "listenbrainz_user": "alice",
+        "listenbrainz_token": "tok-123",
+        "llm_base_url": LLM_URL,
+        "llm_model": "m1",
+    }
+    data.update(overrides)
+    return data
+
+
+@pytest.fixture
+def services():
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(LB_VALIDATE).respond(json={"valid": True, "user_name": "Alice"})
+        mock.get(f"{LLM_URL}/models").respond(json={"data": [{"id": "m1"}, {"id": "m2"}]})
+        yield mock
+
+
+def test_healthz_open(conn):
+    r = client_for(conn).get("/healthz")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+
+
+def test_unconfigured_redirects_to_setup(conn):
+    r = client_for(conn).get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/setup"
+
+
+def test_setup_creates_account_and_settings(conn, services):
+    client = client_for(conn)
+    r = client.post("/setup", data=setup_form(csrf(client, "/setup")))
+
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    s = Settings.load(conn, {})
+    assert s.is_configured()
+    assert s.get("listenbrainz_user") == "alice" and s.get("llm_model") == "m1"
+    stored = kv_get(conn, auth.PASSWORD_KEY)
+    assert stored and stored != PASSWORD and auth.verify_password(stored, PASSWORD)
+    assert client.get("/settings").status_code == 200  # logged in by setup
+
+
+def test_setup_rejects_token_for_other_user(conn, services):
+    services.get(LB_VALIDATE).respond(json={"valid": True, "user_name": "someone"})
+    client = client_for(conn)
+    r = client.post("/setup", data=setup_form(csrf(client, "/setup")))
+
+    assert r.status_code == 200
+    assert t("setup.error.lb_token") in r.text
+    assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
+    assert kv_get(conn, auth.PASSWORD_KEY) is None
+
+
+def test_setup_rejects_unreachable_llm(conn, services):
+    services.get(f"{LLM_URL}/models").mock(side_effect=httpx.ConnectError("down"))
+    client = client_for(conn)
+    r = client.post("/setup", data=setup_form(csrf(client, "/setup")))
+
+    assert r.status_code == 200 and t("setup.error.llm") in r.text
+    assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
+
+
+def test_setup_rejects_bad_password(conn, services):
+    client = client_for(conn)
+    token = csrf(client, "/setup")
+    short = client.post("/setup", data=setup_form(token, password="short", password_confirm="short"))
+    mismatch = client.post("/setup", data=setup_form(token, password_confirm="other-password"))
+
+    assert short.status_code == 200 and t("setup.error.password_short", min=8) in short.text
+    assert mismatch.status_code == 200 and t("setup.error.password_mismatch") in mismatch.text
+    assert kv_get(conn, auth.PASSWORD_KEY) is None
+
+
+def test_post_without_csrf_rejected(conn, services):
+    client = client_for(conn)
+    csrf(client, "/setup")  # session exists, but the token is not sent
+    r = client.post("/setup", data=setup_form("wrong"))
+    assert r.status_code == 400
+    assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
+
+
+def test_setup_with_env_password_skips_account(conn, services):
+    env = {"AUTH_PASSWORD": PASSWORD}
+    client = client_for(conn, env)
+    assert client.get("/setup").headers["location"] == "/login"
+    login(client)
+    page = client.get("/setup")
+    assert 'name="password"' not in page.text
+    token = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    r = client.post("/setup", data=setup_form(token, password="", password_confirm=""))
+    assert r.status_code == 303 and kv_get(conn, auth.PASSWORD_KEY) is None
+    assert Settings.load(conn, env).is_configured()
+
+
+def test_setup_requires_login_once_password_set(conn):
+    configure(conn)
+    r = client_for(conn).get("/setup")
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_setup_models_lists_options(conn, services):
+    client = client_for(conn)
+    ok = client.get("/setup/models", params={"base_url": LLM_URL})
+    assert '<option value="m1">' in ok.text and '<option value="m2">' in ok.text
+    services.get(f"{LLM_URL}/models").respond(500)
+    failed = client.get("/setup/models", params={"base_url": LLM_URL})
+    assert "disabled" in failed.text and t("setup.error.llm") in failed.text
+
+
+def test_login_required_after_setup(conn):
+    configure(conn)
+    client = client_for(conn)
+    r = client.get("/settings")
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+
+    token = csrf(client, "/login")
+    bad = client.post("/login", data={"csrf": token, "username": "admin", "password": "nope-nope"})
+    assert bad.status_code == 200 and t("login.error") in bad.text
+    good = client.post("/login", data={"csrf": token, "username": "admin", "password": PASSWORD})
+    assert good.status_code == 303
+    assert client.get("/settings").status_code == 200
+
+
+def test_logout_clears_session(conn):
+    configure(conn)
+    client = client_for(conn)
+    login(client)
+    token = csrf(client, "/settings")
+    r = client.post("/logout", data={"csrf": token})
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert client.get("/settings").headers["location"] == "/login"
+
+
+def test_check_login_with_env_password(conn):
+    s = Settings.load(conn, {"AUTH_PASSWORD": PASSWORD, "AUTH_USERNAME": "bob"})
+    assert auth.password_is_set(conn, s)
+    assert auth.check_login(conn, s, "bob", PASSWORD)
+    assert not auth.check_login(conn, s, "bob", "wrong")
+    assert not auth.check_login(conn, s, "admin", PASSWORD)
+    assert not auth.password_is_set(conn, Settings.load(conn, {}))
+
+
+def test_auth_disabled_skips_login(conn):
+    configure(conn, password=None)
+    r = client_for(conn, {"AUTH_DISABLED": "true"}).get("/settings")
+    assert r.status_code == 200
+
+
+def test_secrets_never_rendered(conn):
+    configure(conn)
+    client = client_for(conn)
+    login(client)
+    page = client.get("/settings")
+    assert page.status_code == 200
+    assert "tok-123" not in page.text
+    assert t("settings.secret_unchanged") in page.text
+    assert "tok-123" not in client.get("/setup").text
+
+
+def test_env_locked_field_disabled(conn):
+    configure(conn, password=None)
+    client = client_for(conn, {"AUTH_DISABLED": "true", "LLM_MODEL": "x"})
+    page = client.get("/settings").text
+    assert re.search(r'<input[^>]*id="llm_model"[^>]*disabled', page)
+    assert not re.search(r'<input[^>]*id="llm_temperature"[^>]*disabled', page)
+    assert t("settings.locked_by_env") in page
+
+
+def test_settings_save_shows_rejections_and_reschedules(conn, monkeypatch):
+    configure(conn, password=None)
+    calls = []
+    monkeypatch.setattr(routes_setup, "reschedule", lambda sched, s: calls.append(s.get("schedule_time")))
+    client = client_for(conn, {"AUTH_DISABLED": "true"}, scheduler=object())
+    token = csrf(client, "/settings")
+
+    r = client.post("/settings", data={"csrf": token, "retry_count": "abc", "playlist_title": "Mine"})
+    assert r.status_code == 200 and t("settings.error.int") in r.text
+    assert Settings.load(conn, {}).get("playlist_title") == "Mine"
+    assert calls == []
+
+    r = client.post("/settings", data={"csrf": token, "schedule_time": "20:30"})
+    assert r.status_code == 200 and t("settings.saved") in r.text
+    assert calls == ["20:30"]
+
+
+def test_template_strings_exist_in_locale():
+    keys = set()
+    for path in TEMPLATES.glob("*.html"):
+        keys |= set(re.findall(r'\bt\("([a-z0-9_.]+)"\s*[,)]', path.read_text()))
+    assert keys
+    keys |= {f"field.{f.key}" for f in FIELDS if not f.env_only}
+    keys |= {f"group.{f.group}" for f in FIELDS if not f.env_only}
+    keys |= {f"settings.error.{f.kind}" for f in FIELDS}
+    assert [k for k in sorted(keys) if t(k) == k] == []
+
+
+def test_setup_validates_with_injected_http_clients_and_closes_them(conn):
+    clients = []
+
+    def handler(request):
+        if request.url.path == "/1/validate-token":
+            return httpx.Response(200, json={"valid": True, "user_name": "alice"})
+        return httpx.Response(200, json={"data": [{"id": "m1"}]})
+
+    def factory():
+        clients.append(httpx.Client(transport=httpx.MockTransport(handler)))
+        return clients[-1]
+
+    client = TestClient(create_app(conn, None, {}, http_factory=factory), follow_redirects=False)
+    r = client.post("/setup", data=setup_form(csrf(client, "/setup")))
+
+    assert r.status_code == 303
+    assert len(clients) == 2 and all(c.is_closed for c in clients)
