@@ -68,3 +68,32 @@ def test_bool_parsing(conn):
 def test_int_and_registry(conn):
     assert Settings.load(conn, {}).get("retry_count") == 6
     assert FIELD_BY_KEY["notify_urls"].secret and FIELD_BY_KEY["auth_password"].env_only
+
+
+def test_invalid_save_rejected_others_saved(conn):
+    s = Settings.load(conn, {})
+    errors = save_settings(
+        conn, s,
+        {"retry_count": "abc", "llm_temperature": "hot", "auth_disabled": "maybe",
+         "playlist_title": "Ok"},
+    )
+    assert errors == {
+        "retry_count": "must be an integer",
+        "llm_temperature": "must be a number",
+        "auth_disabled": "must be true or false",
+    }
+    s = Settings.load(conn, {})
+    assert s.get("retry_count") == 6 and s.get("playlist_title") == "Ok"
+    assert save_settings(conn, s, {"auth_disabled": "Off", "retry_count": "3"}) == {}
+
+
+def test_invalid_env_falls_back_to_default(conn, caplog):
+    s = Settings.load(conn, {"RETRY_COUNT": "six", "AUTH_DISABLED": "maybe"})
+    assert s.get("retry_count") == 6 and s.get("auth_disabled") is False
+    assert "retry_count" in caplog.text and "six" not in caplog.text
+
+
+def test_whitespace_env_not_locked(conn):
+    s = Settings.load(conn, {"LLM_MODEL": "  "})
+    assert not s.is_locked("llm_model") and s.get("llm_model") is None
+    assert Settings.load(conn, {"LLM_MODEL": " m "}).get("llm_model") == "m"

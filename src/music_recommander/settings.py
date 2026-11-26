@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -66,6 +67,10 @@ FIELDS: tuple[FieldDef, ...] = (
 FIELD_BY_KEY: dict[str, FieldDef] = {f.key: f for f in FIELDS}
 
 _TRUE = {"true", "1", "yes", "on"}
+_FALSE = {"false", "0", "no", "off"}
+_ERRORS = {"int": "must be an integer", "float": "must be a number", "bool": "must be true or false"}
+
+log = logging.getLogger(__name__)
 
 
 def _parse(field: FieldDef, raw: str | None) -> Value:
@@ -76,7 +81,12 @@ def _parse(field: FieldDef, raw: str | None) -> Value:
     if field.kind == "float":
         return float(raw)
     if field.kind == "bool":
-        return raw.strip().lower() in _TRUE
+        low = raw.strip().lower()
+        if low in _TRUE:
+            return True
+        if low in _FALSE:
+            return False
+        raise ValueError(raw)
     return raw
 
 
@@ -89,8 +99,8 @@ class Settings:
         stored = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
         raw: dict[str, tuple[str | None, Source]] = {}
         for f in FIELDS:
-            env_val = environ.get(f.env)
-            if env_val:  # empty string counts as unset
+            env_val = environ.get(f.env, "").strip()
+            if env_val:  # blank counts as unset
                 raw[f.key] = (env_val, "env")
             elif not f.env_only and f.key in stored:
                 raw[f.key] = (stored[f.key], "db")
@@ -99,7 +109,12 @@ class Settings:
         return cls(raw)
 
     def get(self, key: str) -> Value:
-        return _parse(FIELD_BY_KEY[key], self._raw[key][0])
+        field = FIELD_BY_KEY[key]
+        try:
+            return _parse(field, self._raw[key][0])
+        except ValueError:
+            log.warning("Invalid %s value for setting %s; using default", field.kind, key)
+            return _parse(field, field.default)
 
     def source(self, key: str) -> Source:
         return self._raw[key][1]
@@ -118,12 +133,20 @@ class Settings:
         return all(self.has(k) for k in ("jellyfin_url", "jellyfin_api_key", "jellyfin_user"))
 
 
-def save_settings(conn: sqlite3.Connection, current: Settings, updates: dict[str, str]) -> None:
+def save_settings(conn: sqlite3.Connection, current: Settings, updates: dict[str, str]) -> dict[str, str]:
+    """Store valid updates; return rejected key -> error message."""
+    errors: dict[str, str] = {}
     for key, value in updates.items():
         field = FIELD_BY_KEY.get(key)
         if field is None or field.env_only or current.is_locked(key):
             continue
         value = value.strip()
+        if value:
+            try:
+                _parse(field, value)
+            except ValueError:
+                errors[key] = _ERRORS[field.kind]
+                continue
         if not value:
             if field.secret:
                 continue
@@ -135,3 +158,4 @@ def save_settings(conn: sqlite3.Connection, current: Settings, updates: dict[str
                 (key, value),
             )
     conn.commit()
+    return errors
