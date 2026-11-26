@@ -69,6 +69,10 @@ class LLMClient:
         self._temperature = temperature
         self._timeout = timeout
 
+    @property
+    def model(self) -> str:
+        return self._model
+
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 

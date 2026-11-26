@@ -1,1 +1,3 @@
-raise SystemExit("not implemented")
+from music_recommander.cli import main
+
+raise SystemExit(main())
