@@ -17,10 +17,11 @@ def ts(y, mo, d, h=12, mi=0):
     return int(datetime(y, mo, d, h, mi, tzinfo=UTC).timestamp())
 
 
-def add_run(conn, started=None, status="success", stage="done", error=None, warnings=(), stats=None):
+def add_run(conn, started=None, status="success", stage="done", error=None, warnings=(), stats=None,
+            trigger="manual"):
     cur = conn.execute(
         "INSERT INTO runs (trigger, started_at, status, stage, error, warnings, stats) VALUES (?,?,?,?,?,?,?)",
-        ("manual", started or ts(2026, 11, 22), status, stage, error, json.dumps(list(warnings)), json.dumps(stats or {})),
+        (trigger, started or ts(2026, 11, 22), status, stage, error, json.dumps(list(warnings)), json.dumps(stats or {})),
     )
     conn.commit()
     return cur.lastrowid
@@ -209,4 +210,76 @@ def test_dynamic_locale_keys_exist():
     keys += [f"category.{c}" for c in ("new", "known")]
     keys += [f"signal.{s}" for s in ("favorite", "relisten", "superseded", "never_downloaded", "timeout")]
     keys += [f"reject.{r}" for r in get_args(RejectReason)]
+    keys += [f"trigger.{r}" for r in ("scheduled", "manual", "eval")]
     assert [k for k in keys if t(k) == k] == []
+
+
+def add_rejection(conn, run_id, reason="artist_not_found"):
+    conn.execute(
+        "INSERT INTO rejections (run_id, round, category, seed, artist, titles, reason) VALUES (?,?,?,?,?,?,?)",
+        (run_id, 0, "new", "s", "a", "[]", reason),
+    )
+    conn.commit()
+
+
+def unpublished_runs(conn):
+    """A failed, an insufficient and an eval run (none published) plus a running one."""
+    failed = add_run(conn, started=ts(2026, 11, 20), status="failed", stage="sync",
+                     stats={"proposals": 0, "valid_rate": 0.0}, trigger="scheduled")
+    short = add_run(conn, started=ts(2026, 11, 21), status="insufficient", stage="generate",
+                    stats={"proposals": 50, "valid_rate": 24.0}, trigger="scheduled")
+    add_rejection(conn, short)
+    evaluation = add_run(conn, started=ts(2026, 11, 22), stats={"proposals": 60, "valid_rate": 75.0},
+                         trigger="eval")
+    add_sug(conn, evaluation, published=None, title="Eval Song")
+    running = add_run(conn, started=ts(2026, 11, 23), status="running", stage="learn")
+    return failed, short, evaluation, running
+
+
+def test_recent_runs_lists_every_run_latest_first(conn):
+    failed, short, evaluation, running = unpublished_runs(conn)
+    runs = queries.recent_runs(conn)
+    assert [r.run_id for r in runs] == [running, evaluation, short, failed]
+    by_id = {r.run_id: r for r in runs}
+    assert (by_id[short].trigger, by_id[short].status, by_id[short].valid_rate) == ("scheduled", "insufficient", 24.0)
+    assert by_id[evaluation].valid_rate == 75.0
+    assert by_id[failed].valid_rate is None and by_id[running].valid_rate is None
+    assert by_id[short].has_details and by_id[evaluation].has_details
+    assert not by_id[failed].has_details and not by_id[running].has_details
+
+
+def test_recent_runs_limited_to_20(conn):
+    ids = [add_run(conn, started=ts(2026, 11, 1) + i) for i in range(22)]
+    assert [r.run_id for r in queries.recent_runs(conn)] == ids[::-1][:20]
+
+
+def test_history_shows_recent_runs_of_any_status(conn):
+    failed, short, evaluation, running = unpublished_runs(conn)
+    page = logged_in_client(conn).get("/").text
+    assert t("history.recent_runs") in page
+    for run_id in (failed, short, evaluation, running):
+        assert f'href="/runs/{run_id}"' in page
+    assert f'href="/runs/{short}/tracks"' in page and f'href="/runs/{evaluation}/tracks"' in page
+    assert f'href="/runs/{failed}/tracks"' not in page
+    assert t("run.status.insufficient") in page and t("run.status.failed") in page
+    assert t("trigger.eval") in page and t("trigger.scheduled") in page
+    assert "24.0%" in page and "75.0%" in page
+    assert t("history.started") in page and "2026-11-21 13:00" in page  # Europe/Paris
+
+
+def test_unpublished_run_tracks_page(conn):
+    _, short, evaluation, _ = unpublished_runs(conn)
+    client = logged_in_client(conn)
+    page = client.get(f"/runs/{evaluation}/tracks")
+    assert page.status_code == 200
+    assert "Eval Song" in page.text and t("week.unpublished") in page.text
+    assert "75.0%" in page.text
+    page = client.get(f"/runs/{short}/tracks")
+    assert page.status_code == 200
+    assert t("reject.artist_not_found") in page.text and "24.0%" in page.text
+    assert t("week.no_tracks") in page.text and t("week.unpublished") not in page.text
+
+
+def test_published_run_tracks_page_not_labeled_unpublished(conn):
+    run_id = published_run(conn, ts(2026, 11, 15), ["pending"])
+    assert t("week.unpublished") not in logged_in_client(conn).get(f"/runs/{run_id}/tracks").text

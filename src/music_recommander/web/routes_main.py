@@ -37,12 +37,16 @@ def stage_states(status: str, stage: str | None) -> list[tuple[str, str]]:
 @router.get("/")
 def history(request: Request) -> Response:
     tz = _tz(request)
-    weeks = queries.list_weeks(request.app.state.conn, tz)
+    conn = request.app.state.conn
+    weeks = queries.list_weeks(conn, tz)
+    runs = queries.recent_runs(conn)
     return render(
         request,
         "history.html",
         weeks=weeks,
         published=[queries.format_time(w.published_at, tz) for w in weeks],
+        runs=runs,
+        started=[queries.format_time(r.started_at, tz) for r in runs],
     )
 
 

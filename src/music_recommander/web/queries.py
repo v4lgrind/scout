@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 TIME_FORMAT = "%Y-%m-%d %H:%M"
+RECENT_RUNS = 20
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,16 @@ class WeekSummary:
     pending: int
     void: int
     success_rate: float | None
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    run_id: int
+    trigger: str
+    status: str
+    started_at: int
+    valid_rate: float | None  # None when the run got no proposal
+    has_details: bool  # has suggestions or rejections to show
 
 
 @dataclass(frozen=True)
@@ -84,6 +95,32 @@ def list_weeks(conn: sqlite3.Connection, tz: str) -> list[WeekSummary]:
             )
         )
     return weeks
+
+
+def recent_runs(conn: sqlite3.Connection, limit: int = RECENT_RUNS) -> list[RunSummary]:
+    """The latest runs of any trigger and status, latest first."""
+    rows = conn.execute(
+        "SELECT r.id, r.trigger, r.status, r.started_at, r.stats, "
+        "EXISTS (SELECT 1 FROM suggestions WHERE run_id = r.id) "
+        "OR EXISTS (SELECT 1 FROM rejections WHERE run_id = r.id) AS has_details "
+        "FROM runs r ORDER BY r.started_at DESC, r.id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    runs = []
+    for r in rows:
+        stats = _json(r["stats"], {})
+        rate = stats.get("valid_rate") if stats.get("proposals") else None
+        runs.append(
+            RunSummary(
+                run_id=r["id"],
+                trigger=r["trigger"],
+                status=r["status"],
+                started_at=r["started_at"],
+                valid_rate=float(rate) if isinstance(rate, int | float) else None,
+                has_details=bool(r["has_details"]),
+            )
+        )
+    return runs
 
 
 def run_week(conn: sqlite3.Connection, run_id: int, tz: str) -> str | None:

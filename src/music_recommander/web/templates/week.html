@@ -3,6 +3,7 @@
 {% block content %}
 <h1>{{ t("week.title", week=week) }}</h1>
 <p class="hint"><a href="/">{{ t("week.back") }}</a>{% if published_at %} · {{ t("history.published") }}: {{ published_at }}{% endif %}</p>
+{% if tracks and not published_at %}<p class="hint">{{ t("week.unpublished") }}</p>{% endif %}
 {% if tracks %}
 <ul class="tracks">
   {% for tr in tracks %}

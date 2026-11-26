@@ -37,4 +37,31 @@
   <p>{{ t("history.empty_explo") }}</p>
 </section>
 {% endif %}
+{% if runs %}
+<section>
+  <h2>{{ t("history.recent_runs") }}</h2>
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ t("history.started") }}</th>
+        <th scope="col">{{ t("history.trigger") }}</th>
+        <th scope="col">{{ t("history.status") }}</th>
+        <th scope="col">{{ t("week.valid_rate") }}</th>
+        <th scope="col">{{ t("history.details") }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <th scope="row"><a href="/runs/{{ r.run_id }}">{{ started[loop.index0] }}</a></th>
+        <td>{{ t("trigger." ~ r.trigger) }}</td>
+        <td>{{ t("run.status." ~ r.status) }}</td>
+        <td>{% if r.valid_rate is none %}{{ t("history.no_proposals") }}{% else %}{{ r.valid_rate }}%{% endif %}</td>
+        <td>{% if r.has_details %}<a href="/runs/{{ r.run_id }}/tracks">{{ t("history.run_tracks") }}</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 {% endblock %}
