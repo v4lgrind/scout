@@ -6,9 +6,12 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 
+from .db import kv_get, kv_set
 from .listenbrainz import ListenBrainzClient
 from .models import ArtistCount
 from .normalize import norm_name, norm_title
+
+_BACKFILL_KEY = "history_backfill_complete"
 
 # Listens credited to an artist: same matching rule everywhere.
 _ARTIST_MATCH = (
@@ -20,14 +23,19 @@ def latest_listen_ts(conn: sqlite3.Connection) -> int | None:
     return conn.execute("SELECT MAX(listened_at) FROM listens").fetchone()[0]
 
 
-def sync_history(conn: sqlite3.Connection, lb: ListenBrainzClient, user: str) -> int:
-    stop_ts = latest_listen_ts(conn)
+def _page_back(
+    conn: sqlite3.Connection,
+    lb: ListenBrainzClient,
+    user: str,
+    max_ts: int | None,
+    stop_ts: int | None,
+) -> tuple[int, bool]:
+    """Page backwards from max_ts. Returns (inserted, reached_empty_page)."""
     inserted = 0
-    max_ts: int | None = None
     while True:
         page = lb.get_listens(user, max_ts=max_ts)
         if not page:
-            break
+            return inserted, True
         for listen in page:
             cur = conn.execute(
                 "INSERT OR IGNORE INTO listens "
@@ -51,8 +59,21 @@ def sync_history(conn: sqlite3.Connection, lb: ListenBrainzClient, user: str) ->
         conn.commit()
         oldest = min(x.listened_at for x in page)
         if stop_ts is not None and oldest <= stop_ts:
-            break
+            return inserted, False
         max_ts = oldest
+
+
+def sync_history(conn: sqlite3.Connection, lb: ListenBrainzClient, user: str) -> int:
+    stop_ts = latest_listen_ts(conn)
+    inserted, reached_end = _page_back(conn, lb, user, None, stop_ts)
+    if reached_end and stop_ts is None:
+        kv_set(conn, _BACKFILL_KEY, "1")
+    if kv_get(conn, _BACKFILL_KEY) != "1":
+        oldest = conn.execute("SELECT MIN(listened_at) FROM listens").fetchone()[0]
+        if oldest is not None:
+            more, _ = _page_back(conn, lb, user, oldest, None)
+            inserted += more
+        kv_set(conn, _BACKFILL_KEY, "1")
     return inserted
 
 

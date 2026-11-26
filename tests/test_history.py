@@ -96,3 +96,41 @@ def test_played_keys_and_counts(conn):
     assert recording_listen_count(conn, None, "Radiohead", "Karma Police", 10, 11) == 1
     assert artist_listen_count(conn, "mr", "x", 0, 100) == 2
     assert artist_listen_count(conn, None, "radiohead", 0, 20) == 1
+
+
+class FlakyLB(PagedLB):
+    def __init__(self, listens, fail_on_call):
+        super().__init__(listens)
+        self.fail_on_call = fail_on_call
+
+    def get_listens(self, user, max_ts=None, count=3):
+        if len(self.calls) + 1 == self.fail_on_call:
+            self.calls.append(max_ts)
+            raise RuntimeError("boom")
+        return super().get_listens(user, max_ts, count)
+
+
+def test_interrupted_first_sync_resumes_backfill(conn):
+    from music_recommander.db import kv_get
+
+    listens = [L(i, track=f"t{i}") for i in (100, 90, 80, 70, 60, 50, 40)]
+    try:
+        sync_history(conn, FlakyLB(listens, fail_on_call=2), "u")
+    except RuntimeError:
+        pass
+    assert kv_get(conn, "history_backfill_complete") is None
+    lb = PagedLB(listens)
+    assert sync_history(conn, lb, "u") == 4
+    assert lb.calls == [None, 80, 50, 40]
+    assert kv_get(conn, "history_backfill_complete") == "1"
+
+
+def test_backfill_flag_set_after_full_first_sync(conn):
+    from music_recommander.db import kv_get
+
+    listens = [L(i, track=f"t{i}") for i in (100, 90, 80, 70)]
+    assert sync_history(conn, PagedLB(listens), "u") == 4
+    assert kv_get(conn, "history_backfill_complete") == "1"
+    lb = PagedLB(listens)
+    assert sync_history(conn, lb, "u") == 0
+    assert lb.calls == [None]
