@@ -42,8 +42,10 @@ def update_observations(
 
 
 def evaluate_verdicts(
-    conn: sqlite3.Connection, now_ts: int, library_configured: bool
+    conn: sqlite3.Connection, now_ts: int, library_configured: bool, allow_timeouts: bool = True
 ) -> dict[str, int]:
+    """Decide pending verdicts. Without ``allow_timeouts`` (listening history possibly
+    incomplete), expired suggestions stay pending instead of becoming failure/void."""
     counts = {"success": 0, "failure": 0, "void": 0}
     rows = conn.execute(
         "SELECT id, category, artist_name, artist_mbid, title, recording_mbid, "
@@ -64,7 +66,7 @@ def evaluate_verdicts(
             result: tuple[str, str] | None = ("success", "favorite")
         elif listens >= needed:
             result = ("success", "relisten")
-        elif now_ts >= end:
+        elif now_ts >= end and allow_timeouts:
             if library_configured and r["seen_at"] is None:
                 result = ("void", "never_downloaded")
             else:

@@ -272,3 +272,38 @@ def test_fail_stale_runs_marks_running_runs_interrupted(conn):
     row = conn.execute("SELECT status, error, finished_at FROM runs WHERE id = ?", (done,)).fetchone()
     assert tuple(row) == ("success", None, 60)
     assert fail_stale_runs(conn, 600) == 0
+
+
+def _expired_suggestion(conn):
+    conn.execute("INSERT INTO runs (id, trigger, started_at, status) VALUES (98, 'manual', 0, 'success')")
+    conn.execute(
+        "INSERT INTO suggestions (run_id, category, seed, artist_name, artist_mbid, title, recording_mbid, "
+        "reason, confidence, source, published_at) VALUES (98, 'new', 's', 'Nobody Heard', 'nh', 'T', 'r', "
+        "'why', 'high', 'llm', ?)",
+        (NOW_TS - 40 * DAY,),
+    )
+    conn.commit()
+
+
+def _verdict_98(conn):
+    return conn.execute("SELECT verdict FROM suggestions WHERE run_id = 98").fetchone()[0]
+
+
+def test_listenbrainz_down_writes_no_timeout_verdicts(conn):
+    sync_history(conn, FakeLB(listens=LISTENS), "me")
+    _expired_suggestion(conn)
+    lb = FakeLB(listens_error=ListenBrainzUnavailable("down"))
+
+    result = run_generation(make_deps(conn, lb=lb), "eval")
+
+    assert result.warnings == ["ListenBrainz unavailable, using local history"]
+    assert _verdict_98(conn) == "pending"
+
+
+def test_listenbrainz_up_writes_timeout_verdicts(conn):
+    sync_history(conn, FakeLB(listens=LISTENS), "me")
+    _expired_suggestion(conn)
+
+    run_generation(make_deps(conn, lb=FakeLB(listens=LISTENS)), "eval")
+
+    assert _verdict_98(conn) == "failure"

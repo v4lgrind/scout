@@ -172,3 +172,21 @@ def test_recently_used_seeds_skip_blank(conn):
         [(run, NOW, ""), (run, NOW, "кино")],
     )
     assert recently_used_seeds(conn, NOW) == {"кино"}
+
+
+def test_no_timeouts_when_disallowed_but_successes_kept(conn):
+    pub = NOW - VERDICT_WINDOW - DAY
+    seen = add_suggestion(conn, "new", "A", "T", pub, seen_at=pub + 5)
+    unseen = add_suggestion(conn, "new", "B", "T", pub)
+    liked = add_suggestion(conn, "new", "C", "T", pub, liked_at=pub + 5)
+    relisten = add_suggestion(conn, "new", "D", "T", NOW - DAY)
+    for i in range(3):
+        add_listen(conn, NOW - DAY + 1 + i, "D", f"x{i}")
+
+    counts = evaluate_verdicts(conn, NOW, True, allow_timeouts=False)
+
+    assert counts == {"success": 2, "failure": 0, "void": 0}
+    assert verdict(conn, seen) == ("pending", None)
+    assert verdict(conn, unseen) == ("pending", None)
+    assert verdict(conn, liked) == ("success", "favorite")
+    assert verdict(conn, relisten) == ("success", "relisten")

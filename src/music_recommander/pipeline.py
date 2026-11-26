@@ -180,8 +180,10 @@ def _sync(deps: Deps, warnings: list[str]) -> None:
 
 def _learn(deps: Deps, now_ts: int, warnings: list[str]) -> list[LibTrack]:
     """Update verdicts; return the library tracks outside Explo's folder (empty without library)."""
+    # History not synced this run: missing listens must not turn into timeout verdicts.
+    allow_timeouts = LB_DOWN_WARNING not in warnings
     if deps.library is None:
-        evaluate_verdicts(deps.conn, now_ts, library_configured=False)
+        evaluate_verdicts(deps.conn, now_ts, library_configured=False, allow_timeouts=allow_timeouts)
         return []
     try:
         tracks = deps.library.tracks()
@@ -190,7 +192,7 @@ def _learn(deps: Deps, now_ts: int, warnings: list[str]) -> list[LibTrack]:
         warnings.append(LIBRARY_DOWN_WARNING)
         return []
     update_observations(deps.conn, tracks, deps.library.explo_path, now_ts)
-    evaluate_verdicts(deps.conn, now_ts, library_configured=True)
+    evaluate_verdicts(deps.conn, now_ts, library_configured=True, allow_timeouts=allow_timeouts)
     return [t for t in tracks if not in_explo(t, deps.library.explo_path)]
 
 
