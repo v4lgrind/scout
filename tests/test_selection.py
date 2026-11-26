@@ -302,3 +302,18 @@ def test_exclusions_never_match_blank_names():
     ex = Exclusions(set(), {""}, set())
     assert not ex.has_artist(None, "")
     assert not ex.has_artist(None, " ")
+
+
+def test_blank_title_hints_take_popular_track_path():
+    ctx = make_ctx()
+    blank = validate(ctx, rec("New 1", titles=("", "   ")), "new", set())
+    assert isinstance(blank, Accepted) and blank.source == "fallback"
+    assert blank.track.recording_mbid == "n1:Hit"
+    assert not [c for c in ctx.mb.calls if c[0] == "search_recordings"]
+
+
+def test_blank_title_hints_skipped_before_real_ones():
+    ctx = make_ctx()
+    mixed = validate(ctx, rec("New 1", titles=(" ", "Song")), "new", set())
+    assert isinstance(mixed, Accepted) and mixed.source == "llm"
+    assert [c for c in ctx.mb.calls if c[0] == "search_recordings"] == [("search_recordings", "n1", "Song")]

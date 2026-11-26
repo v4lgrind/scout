@@ -117,12 +117,13 @@ def validate(
         return Rejection(category, rec, "duplicate")
 
     avoid_mbids, avoid_titles = _never_played(ctx, artist) if category == "known" else (set(), set())
-    if not rec.titles:
+    titles = [h for h in rec.titles if h.title.strip()]
+    if not titles:
         track = popular_track(ctx.lb, ctx.mb, artist, avoid_mbids, avoid_titles)
         if track is None:
             return Rejection(category, rec, "title_not_found", artist=artist)
         return Accepted(category, rec, track, "fallback")
-    track = resolve_title(ctx.mb, artist, rec.titles)
+    track = resolve_title(ctx.mb, artist, titles)
     if track is None:
         return Rejection(category, rec, "title_not_found", artist=artist)
     title = norm_title(track.title)
