@@ -247,3 +247,13 @@ def test_build_deps(conn):
     deps = build_deps(conn, Settings.load(conn, ENV | jellyfin))
     assert isinstance(deps.library, JellyfinLibrary)
     assert deps.llm.model == "model"
+
+
+def test_deps_close_closes_owned_http_client(conn):
+    import httpx
+
+    deps = make_deps(conn)
+    deps.close()  # no client: no-op
+    deps.http = httpx.Client()
+    deps.close()
+    assert deps.http.is_closed

@@ -74,3 +74,16 @@ def test_cli_requires_configuration(monkeypatch, tmp_path):
 
     with pytest.raises(SystemExit, match="not configured"):
         cli.main(["run"])
+
+
+def test_cli_run_closes_deps(env, monkeypatch):
+    closed = []
+
+    def build(conn, settings, prompt_dir=None, model_override=None):
+        deps = test_pipeline.make_deps(conn)
+        deps.close = lambda: closed.append(True)
+        return deps
+
+    monkeypatch.setattr(cli, "build_deps", build)
+    cli.main(["run"])
+    assert closed == [True]

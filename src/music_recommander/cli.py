@@ -78,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
         model_override=args.model if is_eval else None,
     )
     started = time.monotonic()
-    result = run_generation(deps, "eval" if is_eval else "manual", publish=not is_eval)
+    try:
+        result = run_generation(deps, "eval" if is_eval else "manual", publish=not is_eval)
+    finally:
+        deps.close()
     _print_report(result, time.monotonic() - started)
     return 0 if result.status == "success" else 1

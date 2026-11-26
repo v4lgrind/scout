@@ -1,0 +1,176 @@
+"""Weekly schedule, hourly retries and the single-run lock."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
+
+from . import notify
+from .pipeline import Deps, RunResult, create_run, run_generation
+from .settings import Settings
+
+logger = logging.getLogger(__name__)
+
+WEEKLY_JOB = "weekly"
+PLAYLIST_URL = "https://listenbrainz.org/playlist/"
+
+Notifier = Callable[[Settings, str, str], bool]
+
+
+class Runner:
+    def __init__(
+        self,
+        deps_factory: Callable[[], Deps],
+        settings_loader: Callable[[], Settings],
+        notifier: Notifier = notify.send,
+        schedule_retry: Callable[[datetime, int], None] | None = None,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._deps_factory = deps_factory
+        self._settings_loader = settings_loader
+        self._notifier = notifier
+        self.schedule_retry = schedule_retry or self._no_scheduler
+        # The one place allowed to read the clock.
+        self.now = now or (lambda: datetime.now(ZoneInfo(str(settings_loader().get("timezone")))))
+        self.lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    @staticmethod
+    def _no_scheduler(when: datetime, attempt: int) -> None:
+        logger.error("No scheduler attached: retry %s not scheduled", attempt)
+
+    def attach(self, scheduler: BackgroundScheduler) -> None:
+        """Schedule retries as one-off jobs on this scheduler (unless a custom one was given)."""
+
+        def schedule(when: datetime, attempt: int) -> None:
+            scheduler.add_job(
+                self.scheduled_attempt,
+                DateTrigger(run_date=when),
+                args=[attempt],
+                id=f"retry-{attempt}",
+                replace_existing=True,
+            )
+
+        self.schedule_retry = schedule
+
+    def is_running(self) -> bool:
+        return self.lock.locked()
+
+    def run_manual(self) -> int | None:
+        if not self.lock.acquire(blocking=False):
+            return None
+        deps: Deps | None = None
+        try:
+            deps = self._deps_factory()
+            run_id = create_run(deps.conn, "manual", 1, int(self.now().timestamp()))
+            thread = threading.Thread(target=self._manual_worker, args=(deps, run_id), daemon=True)
+            self._thread = thread
+            thread.start()
+        except Exception:
+            logger.exception("Could not start manual run")
+            if deps is not None:
+                self._close(deps)
+            self.lock.release()
+            raise
+        return run_id
+
+    def _manual_worker(self, deps: Deps, run_id: int) -> None:
+        try:
+            run_generation(deps, "manual", run_id=run_id)
+        except Exception:
+            logger.exception("Manual run %s crashed", run_id)
+        finally:
+            self._close(deps)
+            self.lock.release()
+
+    @staticmethod
+    def _close(deps: Deps) -> None:
+        try:
+            deps.close()
+        except Exception:
+            logger.exception("Closing run dependencies failed")
+
+    def scheduled_attempt(self, attempt: int = 1) -> RunResult | None:
+        result: RunResult | None = None
+        error = "Another run is already in progress"
+        if self.lock.acquire(blocking=False):
+            try:
+                deps = self._deps_factory()
+                try:
+                    result = run_generation(deps, "scheduled", attempt)
+                finally:
+                    self._close(deps)
+            except Exception as exc:
+                logger.exception("Scheduled attempt %s crashed", attempt)
+                error = str(exc) or type(exc).__name__
+            finally:
+                self.lock.release()
+        else:
+            logger.warning("Scheduled attempt %s skipped: a run is in progress", attempt)
+        try:
+            self._after_attempt(result, error, attempt)
+        except Exception:
+            logger.exception("Post-run handling failed")
+        return result
+
+    def _after_attempt(self, result: RunResult | None, error: str, attempt: int) -> None:
+        settings = self._settings_loader()
+        if result is not None and result.status == "success":
+            if result.recreated:
+                self._notify(
+                    settings,
+                    "Discovery playlist recreated",
+                    f"Re-import it in Explo: {PLAYLIST_URL}{result.playlist_mbid}",
+                )
+            elif settings.get("notify_on_success"):
+                self._notify(
+                    settings,
+                    "Discovery playlist ready",
+                    f"{result.tracks} tracks published: {PLAYLIST_URL}{result.playlist_mbid}",
+                )
+            return
+        if result is not None:
+            error = result.error or result.status
+        if attempt <= int(settings.get("retry_count") or 0):
+            interval = timedelta(minutes=int(settings.get("retry_interval_minutes") or 0))
+            self.schedule_retry(self.now() + interval, attempt + 1)
+        else:
+            self._notify(
+                settings,
+                "Discovery playlist not generated",
+                f"{error}\nLast week's playlist was kept.",
+            )
+
+    def _notify(self, settings: Settings, title: str, body: str) -> None:
+        try:
+            self._notifier(settings, title, body)
+        except Exception:
+            logger.exception("Notification failed")
+
+
+def _weekly_trigger(settings: Settings) -> CronTrigger:
+    hour, minute = str(settings.get("schedule_time")).split(":")
+    return CronTrigger(
+        day_of_week=str(settings.get("schedule_day")),
+        hour=int(hour),
+        minute=int(minute),
+        timezone=ZoneInfo(str(settings.get("timezone"))),
+    )
+
+
+def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
+    scheduler = BackgroundScheduler(timezone=ZoneInfo(str(settings.get("timezone"))))
+    scheduler.add_job(runner.scheduled_attempt, _weekly_trigger(settings), id=WEEKLY_JOB)
+    runner.attach(scheduler)
+    return scheduler
+
+
+def reschedule(scheduler: BackgroundScheduler, settings: Settings) -> None:
+    scheduler.reschedule_job(WEEKLY_JOB, trigger=_weekly_trigger(settings))

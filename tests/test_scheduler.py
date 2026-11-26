@@ -1,0 +1,209 @@
+import threading
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from apscheduler.schedulers.background import BackgroundScheduler
+
+import test_pipeline
+from music_recommander import scheduler as sched
+from music_recommander.db import connect, migrate
+from music_recommander.models import GenerationStats
+from music_recommander.pipeline import RunResult
+from music_recommander.scheduler import Runner, build_scheduler, reschedule
+from music_recommander.settings import Settings
+
+NOW = datetime(2026, 11, 29, 21, 0, tzinfo=ZoneInfo("Europe/Paris"))
+
+
+def make_settings(conn, **extra):
+    return Settings.load(conn, {**test_pipeline.ENV, **extra})
+
+
+class Harness:
+    def __init__(self, conn, monkeypatch, results=(), **env):
+        self.conn = conn
+        self.settings = make_settings(conn, **env)
+        self.results = list(results)
+        self.notes = []
+        self.retries = []
+        self.closed = 0
+        self.runs = []
+        monkeypatch.setattr(sched, "run_generation", self.fake_run)
+        self.runner = Runner(
+            self.deps,
+            lambda: self.settings,
+            notifier=lambda s, title, body: self.notes.append((title, body)),
+            schedule_retry=lambda when, n: self.retries.append((when, n)),
+            now=lambda: NOW,
+        )
+
+    def deps(self):
+        deps = test_pipeline.make_deps(self.conn)
+        deps.close = lambda: setattr(self, "closed", self.closed + 1)
+        return deps
+
+    def fake_run(self, deps, trigger, attempt=1, publish=True, run_id=None):
+        self.runs.append((trigger, attempt, run_id))
+        item = self.results.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def result(status="success", error=None, mbid="mbid1", recreated=False, tracks=50):
+    return RunResult(1, status, tracks, GenerationStats(), error, [], mbid, recreated)
+
+
+@pytest.fixture
+def conn():
+    c = connect(":memory:")
+    migrate(c)
+    yield c
+    c.close()
+
+
+def test_failure_schedules_next_attempt(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result("failed", "boom")])
+    h.runner.scheduled_attempt(1)
+    assert h.retries == [(NOW + timedelta(minutes=60), 2)]
+    assert h.notes == []
+    assert h.closed == 1
+
+
+def test_last_attempt_notifies_failure(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result("failed", "LLM down")])
+    h.runner.scheduled_attempt(7)
+    assert h.retries == []
+    assert h.notes == [("Discovery playlist not generated", "LLM down\nLast week's playlist was kept.")]
+
+
+def test_insufficient_counts_as_failure(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result("insufficient", "only 30 tracks"), result("insufficient", "only 30 tracks")])
+    h.runner.scheduled_attempt(1)
+    assert h.retries[0][1] == 2
+    h.runner.scheduled_attempt(7)
+    assert len(h.retries) == 1
+    assert "only 30 tracks" in h.notes[0][1]
+
+
+def test_crash_counts_as_failed_attempt(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [RuntimeError("kaput"), RuntimeError("kaput")])
+    assert h.runner.scheduled_attempt(1) is None
+    assert h.retries == [(NOW + timedelta(minutes=60), 2)]
+    h.runner.scheduled_attempt(7)
+    assert "kaput" in h.notes[0][1]
+    assert h.closed == 2
+
+
+def test_notifier_exception_does_not_escape(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result("failed", "x")])
+    h.runner._notifier = lambda *a: (_ for _ in ()).throw(RuntimeError("smtp"))
+    h.runner.scheduled_attempt(7)
+
+
+def test_success_notifies_only_if_enabled(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result()])
+    h.runner.scheduled_attempt()
+    assert h.notes == []
+    h = Harness(conn, monkeypatch, [result()], NOTIFY_ON_SUCCESS="true")
+    h.runner.scheduled_attempt()
+    assert h.notes == [
+        ("Discovery playlist ready", "50 tracks published: https://listenbrainz.org/playlist/mbid1")
+    ]
+
+
+def test_recreated_playlist_notifies(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result(recreated=True, mbid="new1")])
+    h.runner.scheduled_attempt()
+    assert h.notes == [
+        (
+            "Discovery playlist recreated",
+            "Re-import it in Explo: https://listenbrainz.org/playlist/new1",
+        )
+    ]
+
+
+def test_manual_run_rejected_while_running(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    assert h.runner.lock.acquire(blocking=False)
+    assert h.runner.is_running()
+    assert h.runner.run_manual() is None
+    h.runner.lock.release()
+    assert not h.runner.is_running()
+
+
+def test_scheduled_attempt_busy_is_failed_attempt(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    h.runner.lock.acquire()
+    assert h.runner.scheduled_attempt(1) is None
+    assert h.retries == [(NOW + timedelta(minutes=60), 2)]
+    assert h.runs == []
+
+
+def test_manual_run_creates_run_and_releases_lock(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result()])
+    done = threading.Event()
+    orig = h.fake_run
+
+    def run(*a, **k):
+        try:
+            return orig(*a, **k)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(sched, "run_generation", run)
+    run_id = h.runner.run_manual()
+    assert run_id is not None
+    assert tuple(conn.execute("SELECT trigger, attempt FROM runs WHERE id = ?", (run_id,)).fetchone()) == ("manual", 1)
+    assert done.wait(5)
+    h.runner._thread.join(5)
+    assert h.runs == [("manual", 1, run_id)]
+    assert not h.runner.is_running()
+    assert h.closed == 1
+
+
+def test_manual_run_crash_releases_lock(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [RuntimeError("x")])
+    assert h.runner.run_manual() is not None
+    h.runner._thread.join(5)
+    assert not h.runner.is_running()
+    assert h.closed == 1
+
+
+def test_default_now_uses_configured_timezone(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, TZ="Asia/Tokyo")
+    runner = Runner(h.deps, lambda: h.settings)
+    assert runner.now().utcoffset() == timedelta(hours=9)
+
+
+def test_cron_job_uses_settings(conn):
+    s = make_settings(conn)
+    scheduler = build_scheduler(Runner(lambda: None, lambda: s), s)
+    assert isinstance(scheduler, BackgroundScheduler)
+    assert not scheduler.running
+    fields = {f.name: str(f) for f in scheduler.get_job("weekly").trigger.fields}
+    assert fields["day_of_week"] == "sun"
+    assert fields["hour"] == "21"
+    assert fields["minute"] == "0"
+    assert str(scheduler.get_job("weekly").trigger.timezone) == "Europe/Paris"
+
+
+def test_reschedule_replaces_weekly_job(conn):
+    s = make_settings(conn)
+    scheduler = build_scheduler(Runner(lambda: None, lambda: s), s)
+    reschedule(scheduler, make_settings(conn, SCHEDULE_DAY="fri", SCHEDULE_TIME="08:30", TZ="UTC"))
+    fields = {f.name: str(f) for f in scheduler.get_job("weekly").trigger.fields}
+    assert (fields["day_of_week"], fields["hour"], fields["minute"]) == ("fri", "8", "30")
+    assert len(scheduler.get_jobs()) == 1
+
+
+def test_default_retry_adds_date_job(conn):
+    s = make_settings(conn)
+    runner = Runner(lambda: None, lambda: s)
+    scheduler = build_scheduler(runner, s)
+    when = datetime.now(UTC) + timedelta(hours=1)
+    runner.schedule_retry(when, 3)
+    job = scheduler.get_job("retry-3")
+    assert job.args == (3,)
+    assert job.trigger.run_date == when

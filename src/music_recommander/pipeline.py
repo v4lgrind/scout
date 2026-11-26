@@ -71,6 +71,11 @@ class Deps:
     prompts: Prompts
     now: Callable[[], datetime]
     rng: random.Random
+    http: httpx.Client | None = None
+
+    def close(self) -> None:
+        if self.http is not None:
+            self.http.close()
 
 
 @dataclass
@@ -122,6 +127,7 @@ def build_deps(
         prompts=load_prompts(prompt_dir),
         now=lambda: datetime.now(UTC),
         rng=random.Random(),
+        http=http,
     )
 
 
