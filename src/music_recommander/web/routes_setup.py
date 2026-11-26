@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from html import escape
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData
 from starlette.responses import Response
@@ -19,7 +19,14 @@ from ..llm import LLMClient, LLMError
 from ..scheduler import reschedule
 from ..settings import FIELD_BY_KEY, FIELDS, Settings, save_settings
 from . import load_settings, render
-from .auth import MIN_PASSWORD_LENGTH, CsrfForm, check_login, password_is_set, store_password
+from .auth import (
+    MIN_PASSWORD_LENGTH,
+    CsrfForm,
+    check_login,
+    csrf_header,
+    password_is_set,
+    store_password,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -216,15 +223,20 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
 
     if needs_account:
         store_password(state.conn, password)
+        request.session.clear()  # fresh session (and CSRF token) on login
         request.session["user"] = value(ACCOUNT_KEY)
     return _redirect("/")
 
 
-@router.get("/setup/models", response_class=HTMLResponse)
+@router.get("/setup/models", response_class=HTMLResponse, dependencies=[Depends(csrf_header)])
 def setup_models(request: Request, base_url: str = "") -> HTMLResponse:
     settings = load_settings(request)
-    url = base_url.strip() or _display(settings, "llm_base_url")
-    models = _models(request.app.state.http_factory, url, _display(settings, "llm_api_key")) if url else None
+    stored_url = _display(settings, "llm_base_url")
+    url = base_url.strip() or stored_url
+    # The stored key only ever goes to the stored server, never to a caller-chosen URL.
+    same_server = url.rstrip("/") == stored_url.rstrip("/")
+    api_key = _display(settings, "llm_api_key") if same_server else ""
+    models = _models(request.app.state.http_factory, url, api_key) if url else None
     if not models:
         return HTMLResponse(f'<option value="" disabled>{escape(t("setup.error.llm"))}</option>')
     return HTMLResponse("".join(f'<option value="{escape(m)}">{escape(m)}</option>' for m in models))

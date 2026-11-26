@@ -101,3 +101,12 @@ def test_http_error_raises_llmerror():
 def test_list_models():
     respx.get(f"{BASE}/models").mock(return_value=httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}]}))
     assert client().list_models() == ["a", "b"]
+
+
+@pytest.mark.parametrize("url", ["http://host:abc/v1", "ftp://host/v1"])
+def test_malformed_base_url_raises_llmerror(url):
+    client = LLMClient(httpx.Client(), url, "m")
+    with pytest.raises(LLMError):
+        client.list_models()
+    with pytest.raises(LLMError):
+        client.recommend("s", "u")

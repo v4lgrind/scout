@@ -95,7 +95,7 @@ class LLMClient:
             )
             resp.raise_for_status()
             return resp.json()["choices"][0]["message"]["content"] or ""
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL: malformed base URL
             raise LLMError(f"LLM request failed: {exc}") from exc
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"unexpected LLM response shape: {exc}") from exc
@@ -115,7 +115,7 @@ class LLMClient:
             resp = self._http.get(f"{self._base}/models", headers=self._headers(), timeout=self._timeout)
             resp.raise_for_status()
             return [m["id"] for m in resp.json()["data"]]
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL: malformed base URL
             raise LLMError(f"LLM request failed: {exc}") from exc
         except (ValueError, KeyError, TypeError) as exc:
             raise LLMError(f"unexpected LLM response shape: {exc}") from exc

@@ -38,7 +38,7 @@
     <datalist id="llm-models"></datalist>
     <div class="field">
       <button type="button" class="secondary" aria-describedby="load-models-hint"
-        hx-get="/setup/models" hx-target="#llm-models"
+        hx-get="/setup/models" hx-target="#llm-models" hx-headers='{"X-CSRF": "{{ csrf }}"}'
         hx-vals='js:{base_url: document.getElementById("llm_base_url").value}'>{{ t("setup.load_models") }}</button>
       <p class="hint" id="load-models-hint">{{ t("setup.load_models_hint") }}</p>
     </div>
