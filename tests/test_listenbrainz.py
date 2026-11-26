@@ -225,7 +225,7 @@ def test_replace_on_empty_playlist_skips_delete():
 
 
 @respx.mock
-def test_replace_deletes_existing_then_adds():
+def test_replace_adds_new_tracks_then_deletes_old_ones():
     respx.get(f"{BASE}/1/playlist/p1").respond(
         200, json={"playlist": {"track": [{}, {}, {}]}}
     )
@@ -237,9 +237,22 @@ def test_replace_deletes_existing_then_adds():
         side_effect=lambda r: order.append("add") or httpx.Response(200, json={})
     )
     make().replace_playlist_tracks("p1", ["r1"])
-    assert json.loads(delete.calls[0].request.content) == {"index": 0, "count": 3}
+    assert order == ["add", "delete"]
     assert add.called
-    assert order == ["delete", "add"]
+    # The new tracks were appended after the 3 old ones: remove the old ones from the start.
+    assert json.loads(delete.calls[0].request.content) == {"index": 0, "count": 3}
+
+
+@respx.mock
+def test_replace_keeps_old_tracks_when_add_fails():
+    respx.get(f"{BASE}/1/playlist/p1").respond(
+        200, json={"playlist": {"track": [{}, {}, {}]}}
+    )
+    delete = respx.post(f"{BASE}/1/playlist/p1/item/delete").respond(200, json={})
+    respx.post(f"{BASE}/1/playlist/p1/item/add").respond(400, json={"error": "bad"})
+    with pytest.raises(ListenBrainzError):
+        make().replace_playlist_tracks("p1", ["r1"])
+    assert not delete.called
 
 
 @respx.mock

@@ -173,8 +173,15 @@ class ListenBrainzClient:
     def replace_playlist_tracks(
         self, playlist_mbid: str, recording_mbids: list[str]
     ) -> None:
+        """Append the new tracks, then delete the old ones: if adding fails, the old ones stay."""
         self._auth()
         count = self.playlist_track_count(playlist_mbid) or 0
+        self._request(
+            "POST",
+            f"/1/playlist/{playlist_mbid}/item/add",
+            json={"playlist": {"track": _tracks(recording_mbids)}},
+            auth=True,
+        )
         if count > 0:
             self._request(
                 "POST",
@@ -182,9 +189,3 @@ class ListenBrainzClient:
                 json={"index": 0, "count": count},
                 auth=True,
             )
-        self._request(
-            "POST",
-            f"/1/playlist/{playlist_mbid}/item/add",
-            json={"playlist": {"track": _tracks(recording_mbids)}},
-            auth=True,
-        )
