@@ -1,0 +1,185 @@
+import httpx
+import pytest
+import respx
+
+from music_recommander.musicbrainz import (
+    MusicBrainzClient,
+    MusicBrainzUnavailable,
+    lucene_escape,
+)
+
+BASE = "https://musicbrainz.org/ws/2"
+BUSY = {"error": "The MusicBrainz web server is currently busy. Please try again later."}
+
+
+class FakeTime:
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.now += s
+
+
+def make(ft=None, ua="test-agent/1 ( https://example.invalid )"):
+    ft = ft or FakeTime()
+    client = MusicBrainzClient(httpx.Client(), ua, clock=ft.clock, sleep=ft.sleep)
+    return client, ft
+
+
+ARTIST = {
+    "artists": [
+        {
+            "id": "a1",
+            "name": "Björk",
+            "score": 100,
+            "country": "IS",
+            "life-span": {"begin": "1994-08", "end": None},
+            "aliases": [{"name": "Bjork"}, {"name": "Björk Guðmundsdóttir"}],
+        },
+        {"id": "a2", "name": "Other", "score": 40},
+    ]
+}
+
+
+@respx.mock
+def test_user_agent_sent():
+    route = respx.get(f"{BASE}/artist").respond(200, json={"artists": []})
+    client, _ = make(ua="ua-x/2 ( https://x )")
+    client.search_artists("x")
+    assert route.calls[0].request.headers["User-Agent"] == "ua-x/2 ( https://x )"
+
+
+@respx.mock
+def test_rate_limit_spacing():
+    respx.get(f"{BASE}/artist").respond(200, json={"artists": []})
+    client, ft = make()
+    client.search_artists("a")
+    assert ft.sleeps == []
+    client.search_artists("b")
+    assert ft.sleeps == [pytest.approx(1.0)]
+
+
+@respx.mock
+def test_503_then_success():
+    respx.get(f"{BASE}/artist").mock(
+        side_effect=[httpx.Response(503, json=BUSY), httpx.Response(200, json=ARTIST)]
+    )
+    client, ft = make()
+    assert [c.mbid for c in client.search_artists("Bjork")] == ["a1", "a2"]
+    assert ft.sleeps == [2]
+
+
+@respx.mock
+def test_transport_error_then_success():
+    respx.get(f"{BASE}/artist").mock(
+        side_effect=[httpx.ConnectError("boom"), httpx.Response(200, json=ARTIST)]
+    )
+    client, ft = make()
+    assert len(client.search_artists("Bjork")) == 2
+    assert ft.sleeps == [2]
+
+
+@respx.mock
+def test_persistent_503_raises():
+    route = respx.get(f"{BASE}/artist").respond(503, json=BUSY)
+    client, ft = make()
+    with pytest.raises(MusicBrainzUnavailable):
+        client.search_artists("x")
+    assert ft.sleeps == [2, 4, 8, 16]
+    assert route.call_count == 5
+
+
+@respx.mock
+def test_other_error_raises_immediately():
+    route = respx.get(f"{BASE}/artist").respond(400, json={"error": "bad"})
+    client, ft = make()
+    with pytest.raises(MusicBrainzUnavailable, match="400"):
+        client.search_artists("x")
+    assert route.call_count == 1
+    assert ft.sleeps == []
+
+
+@respx.mock
+def test_query_escaping():
+    route = respx.get(f"{BASE}/artist").respond(200, json={"artists": []})
+    client, _ = make()
+    client.search_artists("AC/DC", limit=5)
+    params = route.calls[0].request.url.params
+    assert params["query"] == 'artist:"AC\\/DC"'
+    assert params["fmt"] == "json"
+    assert params["limit"] == "5"
+
+
+def test_lucene_escape_all_specials():
+    assert lucene_escape("a+b-c!d(e)f{g}h[i]j^k\"l~m*n?o:p\\q/r") == (
+        'a\\+b\\-c\\!d\\(e\\)f\\{g\\}h\\[i\\]j\\^k\\"l\\~m\\*n\\?o\\:p\\\\q\\/r'
+    )
+    assert lucene_escape("a && b || c") == "a \\&& b \\|| c"
+
+
+@respx.mock
+def test_parse_artist_candidate():
+    respx.get(f"{BASE}/artist").respond(200, json=ARTIST)
+    client, _ = make()
+    first, second = client.search_artists("Bjork")
+    assert first.mbid == "a1"
+    assert first.name == "Björk"
+    assert first.score == 100
+    assert first.country == "IS"
+    assert first.begin_year == 1994
+    assert first.end_year is None
+    assert first.aliases == ("Bjork", "Björk Guðmundsdóttir")
+    assert second.country is None
+    assert second.begin_year is None
+    assert second.aliases == ()
+
+
+RECORDINGS = {
+    "recordings": [
+        {
+            "id": "r1",
+            "title": "Hyperballad",
+            "score": 97,
+            "artist-credit": [
+                {"artist": {"id": "a1", "name": "Björk"}, "name": "Björk", "joinphrase": " & "},
+                {"artist": {"id": "a9", "name": "X"}, "name": "X"},
+            ],
+            "releases": [{"title": "Post"}, {"title": "Debut"}],
+        }
+    ]
+}
+
+
+@respx.mock
+def test_search_recordings():
+    route = respx.get(f"{BASE}/recording").respond(200, json=RECORDINGS)
+    client, _ = make()
+    [rec] = client.search_recordings("a1", 'Hyper"ballad')
+    params = route.calls[0].request.url.params
+    assert params["query"] == 'recording:"Hyper\\"ballad" AND arid:a1'
+    assert rec.mbid == "r1"
+    assert rec.title == "Hyperballad"
+    assert rec.score == 97
+    assert rec.artist_mbids == ("a1", "a9")
+    assert rec.release_titles == ("Post", "Debut")
+
+
+@respx.mock
+def test_browse_recordings_defaults_score_100():
+    payload = {"recordings": [{"id": "r2", "title": "T", "artist-credit": []}]}
+    route = respx.get(f"{BASE}/recording").respond(200, json=payload)
+    client, _ = make()
+    [rec] = client.browse_recordings("a1")
+    params = route.calls[0].request.url.params
+    assert params["artist"] == "a1"
+    assert params["limit"] == "100"
+    assert params["inc"] == "releases"
+    assert params["fmt"] == "json"
+    assert rec.score == 100
+    assert rec.artist_mbids == ()
+    assert rec.release_titles == ()
