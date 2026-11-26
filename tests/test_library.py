@@ -130,3 +130,10 @@ def test_track_no_match():
 def test_in_explo():
     assert in_explo(lib(path="/music/explo/a.flac"), "/music/explo/")
     assert not in_explo(lib(path="/music/Artist/a.flac"), "/music/explo/")
+
+
+def test_in_explo_prefix_is_a_whole_folder():
+    assert in_explo(lib(path="/music/explo/a.flac"), "/music/explo")
+    assert not in_explo(lib(path="/music/explosions/a.flac"), "/music/explo")
+    assert not in_explo(lib(path="/music/explosions/a.flac"), "/music/explo/")
+    assert in_explo(lib(path="/music/explo/sub/a.flac"), "/music/explo//")

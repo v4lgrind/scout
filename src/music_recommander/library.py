@@ -98,4 +98,6 @@ def track_matches(
 
 
 def in_explo(lib: LibTrack, explo_path: str) -> bool:
-    return lib.path.startswith(explo_path)
+    """Whether the track is inside the Explo folder (a whole folder, not a name prefix)."""
+    folder = explo_path.rstrip("/") + "/"
+    return lib.path.startswith(folder)
