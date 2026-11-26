@@ -20,6 +20,8 @@ def resolve_artist(
     mb: MusicBrainzClient, name: str, country: str, decade: str
 ) -> ResolvedArtist | None:
     wanted = norm_name(name)
+    if not wanted:
+        return None
     matches = [
         c
         for c in mb.search_artists(name)
@@ -51,6 +53,8 @@ def resolve_title(
 ) -> Track | None:
     for hint in titles:
         wanted = norm_title(hint.title)
+        if not wanted:
+            continue
         matches = [
             r
             for r in mb.search_recordings(artist.mbid, hint.title)

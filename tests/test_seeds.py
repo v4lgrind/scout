@@ -77,3 +77,9 @@ def test_pick_known_artists_n_exceeds_pool():
     recent = _artists("r", 4)
     picked = pick_known_artists(recent, 10, random.Random(9))
     assert sorted(a.name for a in picked) == ["r0", "r1", "r2", "r3"]
+
+
+def test_blank_names_never_picked_or_blocking():
+    recent = [ArtistCount("", None, 50), ArtistCount("Кино", None, 1)]
+    seeds = pick_seeds(recent, [], [], {""}, 2, random.Random(0))
+    assert seeds == ["Кино"]

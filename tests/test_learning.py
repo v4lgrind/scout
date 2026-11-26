@@ -157,3 +157,18 @@ def test_successes(conn):
     assert recent_successes(conn) == ["B", "C", "A"]
     assert recent_successes(conn, limit=1) == ["B"]
     assert sorted(success_artists(conn)) == [("mbid-A", "A"), ("mbid-B", "B")]
+
+
+def test_exclusions_skip_blank_names(conn):
+    add_suggestion(conn, "new", "", "T", NOW - 5 * DAY)
+    add_suggestion(conn, "new", "Кино", "T", NOW - 5 * DAY)
+    assert load_exclusions(conn, NOW).artist_names == {"кино"}
+
+
+def test_recently_used_seeds_skip_blank(conn):
+    run = add_run(conn)
+    conn.executemany(
+        "INSERT INTO seeds_used (run_id, used_at, name_norm) VALUES (?, ?, ?)",
+        [(run, NOW, ""), (run, NOW, "кино")],
+    )
+    assert recently_used_seeds(conn, NOW) == {"кино"}

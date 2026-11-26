@@ -134,3 +134,33 @@ def test_backfill_flag_set_after_full_first_sync(conn):
     lb = PagedLB(listens)
     assert sync_history(conn, lb, "u") == 0
     assert lb.calls == [None]
+
+
+def test_non_latin_mbidless_artists_stay_distinct(conn):
+    lb = FakeLB(
+        [
+            Listen(1, "Кино", "Группа крови", None, ((None, "Кино"),)),
+            Listen(2, "Кино", "Кукушка", None, ((None, "Кино"),)),
+            Listen(3, "宇多田ヒカル", "First Love", None, ((None, "宇多田ヒカル"),)),
+        ]
+    )
+    sync_history(conn, lb, "u")
+    k = known_artists(conn)
+    assert k.contains(None, "Кино")
+    assert k.contains(None, "宇多田ヒカル")
+    assert not k.contains(None, "Аквариум")
+    assert not k.contains(None, "椎名林檎")
+    assert not k.contains(None, "")
+    assert top_artists(conn, None, 10) == [
+        ArtistCount("Кино", None, 2),
+        ArtistCount("宇多田ヒカル", None, 1),
+    ]
+    assert artist_listen_count(conn, None, "Аквариум", 0, 100) == 0
+    assert artist_listen_count(conn, None, "Кино", 0, 100) == 2
+    assert played_titles(conn, ArtistCount("Кино", None, 2)) == ["Группа крови", "Кукушка"]
+
+
+def test_known_sets_never_match_blank_names():
+    k = KnownSets(set(), {""})
+    assert not k.contains(None, "")
+    assert not k.contains(None, "   ")

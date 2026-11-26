@@ -1,4 +1,4 @@
-from music_recommander.db import kv_get, kv_set, migrate
+from music_recommander.db import connect, kv_get, kv_set, migrate
 
 
 def test_migrate_is_idempotent(conn):
@@ -15,3 +15,49 @@ def test_kv_roundtrip(conn):
     assert kv_get(conn, "x") == "1"
     kv_set(conn, "x", "2")
     assert kv_get(conn, "x") == "2"
+
+
+def _legacy_db(tmp_path):
+    """A version-0 database holding values normalized by the ASCII-only rules."""
+    c = connect(tmp_path / "legacy.db")
+    migrate(c)
+    c.execute("PRAGMA user_version = 0")
+    c.execute("INSERT INTO runs (id, trigger, started_at) VALUES (1, 'manual', 0)")
+    c.executemany(
+        "INSERT INTO listens (id, listened_at, artist_credit, track_name, title_norm) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [(1, 1, "Кино", "Группа крови", ""), (2, 2, "The Beatles", "Help! - 2009 Remaster", "help")],
+    )
+    c.executemany(
+        "INSERT INTO listen_artists (listen_id, artist_mbid, name, name_norm) VALUES (?, ?, ?, ?)",
+        [(1, None, "Кино", ""), (2, None, "The Beatles", "beatles")],
+    )
+    c.executemany(
+        "INSERT INTO seeds_used (run_id, used_at, name_norm) VALUES (1, 0, ?)",
+        [("",), ("beatles",)],
+    )
+    c.commit()
+    return c
+
+
+def test_migration_renormalizes_stored_names(tmp_path):
+    c = _legacy_db(tmp_path)
+    migrate(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] >= 1
+    titles = [r[0] for r in c.execute("SELECT title_norm FROM listens ORDER BY id")]
+    assert titles == ["группа крови", "help"]
+    names = [r[0] for r in c.execute("SELECT name_norm FROM listen_artists ORDER BY listen_id")]
+    assert names == ["кино", "beatles"]
+    seeds = [r[0] for r in c.execute("SELECT name_norm FROM seeds_used")]
+    assert seeds == ["beatles"]
+    c.close()
+
+
+def test_migration_runs_once(tmp_path):
+    c = _legacy_db(tmp_path)
+    migrate(c)
+    c.execute("UPDATE listen_artists SET name_norm = 'manual' WHERE listen_id = 1")
+    c.commit()
+    migrate(c)
+    assert c.execute("SELECT name_norm FROM listen_artists WHERE listen_id = 1").fetchone()[0] == "manual"
+    c.close()

@@ -83,14 +83,22 @@ class KnownSets:
     artist_names: set[str]  # normalized
 
     def contains(self, mbid: str | None, name: str) -> bool:
-        return (mbid is not None and mbid in self.artist_mbids) or norm_name(name) in self.artist_names
+        if mbid is not None and mbid in self.artist_mbids:
+            return True
+        key = norm_name(name)
+        return key != "" and key in self.artist_names
+
+
+def _name_key(name: str) -> str | None:
+    """Normalized name for SQL matching; None (matches nothing) for a blank name."""
+    return norm_name(name) or None
 
 
 def known_artists(conn: sqlite3.Connection) -> KnownSets:
     mbids = {
         r[0] for r in conn.execute("SELECT DISTINCT artist_mbid FROM listen_artists") if r[0]
     }
-    names = {r[0] for r in conn.execute("SELECT DISTINCT name_norm FROM listen_artists")}
+    names = {r[0] for r in conn.execute("SELECT DISTINCT name_norm FROM listen_artists") if r[0]}
     return KnownSets(mbids, names)
 
 
@@ -105,6 +113,8 @@ def top_artists(conn: sqlite3.Connection, since_ts: int | None, limit: int) -> l
     mbids: dict[str, str | None] = {}
     for listen_id, mbid, name, name_norm in rows:
         key = mbid or name_norm
+        if not key:
+            continue
         listens.setdefault(key, set()).add(listen_id)
         names.setdefault(key, Counter())[name] += 1
         mbids[key] = mbid
@@ -119,7 +129,7 @@ def played_titles(conn: sqlite3.Connection, artist: ArtistCount, limit: int = 40
     rows = conn.execute(
         f"SELECT l.track_name FROM listens l WHERE {_ARTIST_MATCH} "
         "GROUP BY l.track_name ORDER BY COUNT(*) DESC, l.track_name LIMIT ?",
-        (artist.mbid, norm_name(artist.name), limit),
+        (artist.mbid, _name_key(artist.name), limit),
     )
     return [r[0] for r in rows]
 
@@ -129,7 +139,7 @@ def played_keys(
 ) -> tuple[set[str], set[str]]:
     rows = conn.execute(
         f"SELECT l.recording_mbid, l.title_norm FROM listens l WHERE {_ARTIST_MATCH}",
-        (artist_mbid, norm_name(artist_name)),
+        (artist_mbid, _name_key(artist_name)),
     ).fetchall()
     return {r[0] for r in rows if r[0]}, {r[1] for r in rows}
 
@@ -144,7 +154,7 @@ def artist_listen_count(
     return conn.execute(
         f"SELECT COUNT(*) FROM listens l WHERE {_ARTIST_MATCH} "
         "AND l.listened_at >= ? AND l.listened_at < ?",
-        (artist_mbid, norm_name(artist_name), since_ts, until_ts),
+        (artist_mbid, _name_key(artist_name), since_ts, until_ts),
     ).fetchone()[0]
 
 
@@ -165,7 +175,7 @@ def recording_listen_count(
             until_ts,
             recording_mbid,
             recording_mbid,
-            norm_title(title),
-            norm_name(artist_name),
+            norm_title(title) or None,
+            _name_key(artist_name),
         ),
     ).fetchone()[0]

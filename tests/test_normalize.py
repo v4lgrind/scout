@@ -24,3 +24,42 @@ def test_title_suffixes_dropped():
 def test_title_keeps_meaningful_words():
     assert norm_title("Live Forever") == "live forever"
     assert norm_title("Don't Stop Me Now") == "dont stop me now"
+
+
+def test_cjk_names_kept():
+    assert norm_name("宇多田ヒカル") == "宇多田ヒカル"
+    assert norm_name("宇多田ヒカル") != norm_name("椎名林檎")
+
+
+def test_cyrillic_names_kept():
+    assert norm_name("Кино") == "кино"
+    assert norm_name("Кино-Фильм") == "кино фильм"
+    assert norm_name("Кино") != norm_name("Кино-Фильм")
+
+
+def test_korean_names_kept():
+    assert norm_name("아이유") != ""
+    assert norm_name("아이유") == norm_name(" 아이유 ")
+    assert norm_name("아이유") != norm_name("방탄소년단")
+
+
+def test_non_latin_titles_kept():
+    assert norm_title("Звезда по имени Солнце") == "звезда по имени солнце"
+    assert norm_title("First Love (Remastered)") == "first love"
+
+
+def test_punctuation_only_falls_back_to_raw():
+    assert norm_name("!!!") == "!!!"
+    assert norm_title("?!") == "?!"
+    assert norm_name("") == ""
+
+
+def test_title_suffix_needs_whole_word():
+    assert norm_title("Song - Edith") == "song edith"
+    assert norm_title("Song - Mixtape") == "song mixtape"
+    assert norm_title("Song - Radio Edit") == "song"
+
+
+def test_title_suffix_after_en_and_em_dash():
+    assert norm_title("Title – 2011 Remaster") == "title"
+    assert norm_title("Title — Live at Wembley") == "title"

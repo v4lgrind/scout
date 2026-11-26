@@ -186,12 +186,17 @@ def _known(conn: sqlite3.Connection, library: list[LibTrack]) -> tuple[KnownSets
     for mbid, name in success_artists(conn):
         if mbid:
             known.artist_mbids.add(mbid)
-        known.artist_names.add(norm_name(name))
+        if key := norm_name(name):
+            known.artist_names.add(key)
     library_played: set[tuple[str, str]] = set()
     for track in library:
+        title = norm_title(track.title)
         for artist in track.artists:
-            known.artist_names.add(norm_name(artist))
-            library_played.add((norm_name(artist), norm_title(track.title)))
+            if not (key := norm_name(artist)):
+                continue
+            known.artist_names.add(key)
+            if title:
+                library_played.add((key, title))
     return known, library_played
 
 
@@ -276,7 +281,7 @@ def _store_suggestions(conn: sqlite3.Connection, run_id: int, tracks: list[Accep
 def _store_seeds(conn: sqlite3.Connection, run_id: int, seeds: list[str], now_ts: int) -> None:
     conn.executemany(
         "INSERT INTO seeds_used (run_id, used_at, name_norm) VALUES (?, ?, ?)",
-        [(run_id, now_ts, norm_name(s)) for s in seeds],
+        [(run_id, now_ts, key) for s in seeds if (key := norm_name(s))],
     )
     conn.commit()
 

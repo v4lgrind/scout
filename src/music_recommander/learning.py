@@ -92,7 +92,8 @@ def load_exclusions(conn: sqlite3.Connection, now_ts: int) -> Exclusions:
         (now_ts - EXCLUSION_WINDOW, now_ts - PENDING_WINDOW),
     )
     for name, mbid in rows:
-        names.add(norm_name(name))
+        if key := norm_name(name):
+            names.add(key)
         if mbid:
             mbids.add(mbid)
     recordings = {
@@ -127,4 +128,4 @@ def recently_used_seeds(conn: sqlite3.Connection, now_ts: int, weeks: int = 3) -
         "SELECT DISTINCT name_norm FROM seeds_used WHERE used_at >= ?",
         (now_ts - weeks * 7 * 86400,),
     )
-    return {r[0] for r in rows}
+    return {r[0] for r in rows if r[0]}

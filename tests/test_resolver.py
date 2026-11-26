@@ -125,3 +125,25 @@ def test_browse_fallback_most_frequent():
 
 def test_nothing_available_returns_none():
     assert popular_track(FakeLB(), FakeMB(), ART, set(), set()) is None
+
+
+def test_cyrillic_name_does_not_match_longer_name():
+    mb = FakeMB(artists={"Кино": [artist("kf", "Кино-Фильм")]})
+    assert resolve_artist(mb, "Кино", "", "") is None
+
+
+def test_cyrillic_exact_name_preferred_over_longer_name():
+    mb = FakeMB(artists={"Кино": [artist("kf", "Кино-Фильм", 100), artist("k", "Кино", 90)]})
+    assert resolve_artist(mb, "Кино", "", "") == ResolvedArtist("k", "Кино")
+
+
+def test_cjk_name_resolves_only_exact():
+    mb = FakeMB(
+        artists={"宇多田ヒカル": [artist("x", "椎名林檎", 100), artist("u", "宇多田ヒカル", 80)]}
+    )
+    assert resolve_artist(mb, "宇多田ヒカル", "", "") == ResolvedArtist("u", "宇多田ヒカル")
+
+
+def test_blank_name_never_resolves():
+    mb = FakeMB(artists={" ": [artist("x", "", 100)]})
+    assert resolve_artist(mb, " ", "", "") is None

@@ -6,6 +6,10 @@ import sqlite3
 from importlib.resources import files
 from pathlib import Path
 
+from .normalize import norm_name, norm_title
+
+SCHEMA_VERSION = 1
+
 
 def connect(path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), check_same_thread=False)
@@ -18,7 +22,31 @@ def connect(path: str | Path) -> sqlite3.Connection:
 def migrate(conn: sqlite3.Connection) -> None:
     schema = files("music_recommander").joinpath("schema.sql").read_text(encoding="utf-8")
     conn.executescript(schema)
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < 1:
+        _renormalize(conn)
+    if version < SCHEMA_VERSION:
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
+
+
+def _renormalize(conn: sqlite3.Connection) -> None:
+    """v1: names and titles keep non-Latin letters; recompute every stored normalized value."""
+    conn.executemany(
+        "UPDATE listens SET title_norm = ? WHERE id = ?",
+        [(norm_title(r[1]), r[0]) for r in conn.execute("SELECT id, track_name FROM listens")],
+    )
+    conn.executemany(
+        "UPDATE listen_artists SET name_norm = ? WHERE rowid = ?",
+        [(norm_name(r[1]), r[0]) for r in conn.execute("SELECT rowid, name FROM listen_artists")],
+    )
+    # Only the normalized seed name is stored: re-apply the new rules to it, and drop the
+    # values the old ASCII-only rules reduced to "" (their raw name is lost).
+    conn.executemany(
+        "UPDATE seeds_used SET name_norm = ? WHERE rowid = ?",
+        [(norm_name(r[1]), r[0]) for r in conn.execute("SELECT rowid, name_norm FROM seeds_used")],
+    )
+    conn.execute("DELETE FROM seeds_used WHERE name_norm = ''")
 
 
 def kv_get(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:

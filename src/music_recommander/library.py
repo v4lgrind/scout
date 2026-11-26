@@ -90,10 +90,11 @@ def track_matches(
 ) -> bool:
     if lib.recording_mbid and recording_mbid and lib.recording_mbid == recording_mbid:
         return True
-    if norm_title(lib.title) != norm_title(title):
+    wanted_title = norm_title(title)
+    if not wanted_title or norm_title(lib.title) != wanted_title:
         return False
     wanted = norm_name(artist_name)
-    return any(norm_name(a) == wanted for a in lib.artists)
+    return wanted != "" and any(norm_name(a) == wanted for a in lib.artists)
 
 
 def in_explo(lib: LibTrack, explo_path: str) -> bool:

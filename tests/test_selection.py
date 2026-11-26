@@ -296,3 +296,9 @@ def test_already_played_known_falls_back_to_popular():
     assert len(known) == 10
     assert all(t.source == "fallback" and t.track.title == "Hit" for t in known)
     assert result.stats.rejections == Counter({"already_played": 13})
+
+
+def test_exclusions_never_match_blank_names():
+    ex = Exclusions(set(), {""}, set())
+    assert not ex.has_artist(None, "")
+    assert not ex.has_artist(None, " ")

@@ -12,7 +12,7 @@ def _weighted_order(
     pool: list[_Candidate], rng: random.Random, blocked: set[str]
 ) -> list[str]:
     """Names of ``pool`` in weighted-random order (without replacement), skipping ``blocked``."""
-    remaining = [c for c in pool if norm_name(c[0]) not in blocked]
+    remaining = [c for c in pool if norm_name(c[0]) and norm_name(c[0]) not in blocked]
     order: list[str] = []
     seen: set[str] = set()
     while remaining:

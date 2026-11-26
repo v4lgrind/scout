@@ -39,7 +39,10 @@ class Exclusions:
     recording_mbids: set[str]
 
     def has_artist(self, mbid: str | None, name: str) -> bool:
-        return (mbid is not None and mbid in self.artist_mbids) or norm_name(name) in self.artist_names
+        if mbid is not None and mbid in self.artist_mbids:
+            return True
+        key = norm_name(name)
+        return key != "" and key in self.artist_names
 
 
 @dataclass
@@ -85,14 +88,14 @@ def _never_played(ctx: SelectionContext, artist: ResolvedArtist) -> tuple[set[st
     """Recording MBIDs and title norms a known artist's track must avoid."""
     mbids, titles = ctx.played(artist)
     name = norm_name(artist.name)
-    library = {t for a, t in ctx.library_played if a == name}
+    library = {t for a, t in ctx.library_played if name and a == name}
     return mbids | ctx.exclusions.recording_mbids, titles | library
 
 
 def _is_requested(ctx: SelectionContext, artist: ResolvedArtist) -> bool:
     name = norm_name(artist.name)
     return any(
-        (a.mbid is not None and a.mbid == artist.mbid) or norm_name(a.name) == name
+        (a.mbid is not None and a.mbid == artist.mbid) or (name != "" and norm_name(a.name) == name)
         for a, _ in ctx.known_artists
     )
 
@@ -122,7 +125,8 @@ def validate(
     track = resolve_title(ctx.mb, artist, rec.titles)
     if track is None:
         return Rejection(category, rec, "title_not_found", artist=artist)
-    if track.recording_mbid in avoid_mbids or norm_title(track.title) in avoid_titles:
+    title = norm_title(track.title)
+    if track.recording_mbid in avoid_mbids or (title != "" and title in avoid_titles):
         return Rejection(category, rec, "already_played", artist=artist)
     return Accepted(category, rec, track, "llm")
 
