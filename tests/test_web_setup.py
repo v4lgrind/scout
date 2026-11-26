@@ -279,3 +279,23 @@ def test_setup_validates_with_injected_http_clients_and_closes_them(conn):
 
     assert r.status_code == 303
     assert len(clients) == 2 and all(c.is_closed for c in clients)
+
+
+def test_settings_rejects_invalid_schedule_without_rescheduling(conn, monkeypatch):
+    configure(conn, password=None)
+    calls = []
+    monkeypatch.setattr(routes_setup, "reschedule", lambda sched, s: calls.append(s))
+    client = client_for(conn, {"AUTH_DISABLED": "true"}, scheduler=object())
+    token = csrf(client, "/settings")
+    r = client.post(
+        "/settings",
+        data={"csrf": token, "schedule_day": "funday", "schedule_time": "25:00", "timezone": "Mars/X"},
+    )
+    assert r.status_code == 200
+    for kind in ("day", "time", "tz"):
+        assert t(f"settings.error.{kind}") in r.text
+    s = Settings.load(conn, {})
+    assert (s.get("schedule_day"), s.get("schedule_time"), s.get("timezone")) == (
+        "sun", "21:00", "Europe/Paris",
+    )
+    assert calls == []

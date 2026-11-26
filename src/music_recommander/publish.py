@@ -10,10 +10,9 @@ from zoneinfo import ZoneInfo
 from .db import kv_get, kv_set
 from .listenbrainz import ListenBrainzClient
 from .models import Accepted
-from .settings import Settings
+from .settings import WEEKDAYS, Settings
 
 PLAYLIST_KEY = "playlist_mbid"
-_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 @dataclass
@@ -26,7 +25,7 @@ def last_explo_fetch(now: datetime, day: str, hhmm: str, tz: str) -> datetime:
     """Most recent ``day hh:mm`` in ``tz`` that is not after ``now``."""
     local = now.astimezone(ZoneInfo(tz))
     hour, minute = (int(x) for x in hhmm.split(":"))
-    back = (local.weekday() - _WEEKDAYS.index(day.strip().lower()[:3])) % 7
+    back = (local.weekday() - WEEKDAYS.index(day.strip().lower()[:3])) % 7
     fetch = (local - timedelta(days=back)).replace(hour=hour, minute=minute, second=0, microsecond=0)
     if fetch > local:
         fetch -= timedelta(days=7)

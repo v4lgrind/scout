@@ -97,3 +97,57 @@ def test_whitespace_env_not_locked(conn):
     s = Settings.load(conn, {"LLM_MODEL": "  "})
     assert not s.is_locked("llm_model") and s.get("llm_model") is None
     assert Settings.load(conn, {"LLM_MODEL": " m "}).get("llm_model") == "m"
+
+
+SCHEDULE_BAD = {
+    "schedule_day": "funday",
+    "schedule_time": "25:00",
+    "timezone": "Mars/Olympus_Mons",
+    "explo_fetch_day": "",
+    "explo_fetch_time": "4h",
+}
+
+
+def test_schedule_values_validated_on_save(conn):
+    bad = {**SCHEDULE_BAD, "explo_fetch_day": "someday"}
+    errors = save_settings(conn, Settings.load(conn, {}), bad)
+    assert set(errors) == set(bad)
+    assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
+    for value in ("24:00", "12:60", "1:30", "12-30", "ab:cd"):
+        assert "schedule_time" in save_settings(conn, Settings.load(conn, {}), {"schedule_time": value})
+    assert "timezone" in save_settings(conn, Settings.load(conn, {}), {"timezone": "../etc/passwd"})
+
+
+def test_valid_schedule_values_saved(conn):
+    good = {
+        "schedule_day": "Fri",
+        "schedule_time": "08:30",
+        "timezone": "America/New_York",
+        "explo_fetch_day": "tue",
+        "explo_fetch_time": "23:59",
+    }
+    assert save_settings(conn, Settings.load(conn, {}), good) == {}
+    s = Settings.load(conn, {})
+    assert s.get("schedule_day") == "fri"
+    assert s.get("schedule_time") == "08:30"
+    assert s.get("timezone") == "America/New_York"
+    assert s.get("explo_fetch_day") == "tue"
+    assert s.get("explo_fetch_time") == "23:59"
+
+
+def test_invalid_env_schedule_values_fall_back_to_default(conn, caplog):
+    env = {"SCHEDULE_DAY": "funday", "SCHEDULE_TIME": "9", "TZ": ":/etc/localtime"}
+    s = Settings.load(conn, env)
+    assert s.get("schedule_day") == "sun"
+    assert s.get("schedule_time") == "21:00"
+    assert s.get("timezone") == "Europe/Paris"
+    assert "timezone" in caplog.text
+
+
+def test_invalid_stored_schedule_values_fall_back_to_default(conn):
+    conn.executemany(
+        "INSERT INTO settings (key, value) VALUES (?, ?)",
+        [(k, v) for k, v in SCHEDULE_BAD.items()],
+    )
+    s = Settings.load(conn, {})
+    assert [s.get(k) for k in SCHEDULE_BAD] == ["sun", "21:00", "Europe/Paris", "mon", "04:00"]

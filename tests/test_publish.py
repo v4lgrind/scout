@@ -115,3 +115,14 @@ def test_deleted_playlist_recreated(conn):
     assert [c[0] for c in lb.write_calls()] == ["create_playlist"]
     assert result.recreated is True
     assert kv_get(conn, "playlist_mbid") == result.playlist_mbid == "playlist-1"
+
+
+def test_publish_with_bad_stored_explo_schedule_uses_defaults(conn):
+    conn.executemany(
+        "INSERT INTO settings (key, value) VALUES (?, ?)",
+        [("explo_fetch_day", "someday"), ("explo_fetch_time", "4h"), ("timezone", "Nowhere/City")],
+    )
+    items = tracks("A")
+    new_run(conn, 1, items)
+    result = publish_playlist(conn, FakeLB(), settings(conn), items, 1, SUNDAY_21)
+    assert result.playlist_mbid

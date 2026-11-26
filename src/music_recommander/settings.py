@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
+from zoneinfo import ZoneInfo
 
-Kind = Literal["str", "int", "float", "bool"]
+Kind = Literal["str", "int", "float", "bool", "day", "time", "tz"]
 Source = Literal["env", "db", "default"]
 Value = str | int | float | bool | None
 
@@ -41,15 +43,15 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("jellyfin_api_key", "JELLYFIN_API_KEY", None, secret=True, group="jellyfin"),
     FieldDef("jellyfin_user", "JELLYFIN_USER", None, group="jellyfin"),
     FieldDef("jellyfin_explo_path", "JELLYFIN_EXPLO_PATH", "/music/explo/", group="jellyfin"),
-    FieldDef("schedule_day", "SCHEDULE_DAY", "sun", group="schedule"),
-    FieldDef("schedule_time", "SCHEDULE_TIME", "21:00", group="schedule"),
-    FieldDef("timezone", "TZ", "Europe/Paris", group="schedule"),
+    FieldDef("schedule_day", "SCHEDULE_DAY", "sun", kind="day", group="schedule"),
+    FieldDef("schedule_time", "SCHEDULE_TIME", "21:00", kind="time", group="schedule"),
+    FieldDef("timezone", "TZ", "Europe/Paris", kind="tz", group="schedule"),
     FieldDef("retry_count", "RETRY_COUNT", "6", kind="int", group="schedule"),
     FieldDef(
         "retry_interval_minutes", "RETRY_INTERVAL_MINUTES", "60", kind="int", group="schedule"
     ),
-    FieldDef("explo_fetch_day", "EXPLO_FETCH_DAY", "mon", group="schedule"),
-    FieldDef("explo_fetch_time", "EXPLO_FETCH_TIME", "04:00", group="schedule"),
+    FieldDef("explo_fetch_day", "EXPLO_FETCH_DAY", "mon", kind="day", group="schedule"),
+    FieldDef("explo_fetch_time", "EXPLO_FETCH_TIME", "04:00", kind="time", group="schedule"),
     FieldDef("playlist_title", "PLAYLIST_TITLE", "Weekly Discovery", group="playlist"),
     FieldDef(
         "playlist_description", "PLAYLIST_DESCRIPTION",
@@ -68,7 +70,16 @@ FIELD_BY_KEY: dict[str, FieldDef] = {f.key: f for f in FIELDS}
 
 _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
-_ERRORS = {"int": "must be an integer", "float": "must be a number", "bool": "must be true or false"}
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_ERRORS = {
+    "int": "must be an integer",
+    "float": "must be a number",
+    "bool": "must be true or false",
+    "day": "must be one of " + ", ".join(WEEKDAYS),
+    "time": "must be a time HH:MM between 00:00 and 23:59",
+    "tz": "must be a time zone name such as Europe/Paris",
+}
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +98,21 @@ def _parse(field: FieldDef, raw: str | None) -> Value:
         if low in _FALSE:
             return False
         raise ValueError(raw)
+    if field.kind == "day":
+        day = raw.strip().lower()
+        if day not in WEEKDAYS:
+            raise ValueError(raw)
+        return day
+    if field.kind == "time":
+        if not _TIME.fullmatch(raw.strip()):
+            raise ValueError(raw)
+        return raw.strip()
+    if field.kind == "tz":
+        try:
+            ZoneInfo(raw.strip())
+        except Exception as exc:  # unknown or malformed keys raise various errors
+            raise ValueError(raw) from exc
+        return raw.strip()
     return raw
 
 

@@ -207,3 +207,26 @@ def test_default_retry_adds_date_job(conn):
     job = scheduler.get_job("retry-3")
     assert job.args == (3,)
     assert job.trigger.run_date == when
+
+
+def _store_bad_schedule(conn):
+    conn.executemany(
+        "INSERT INTO settings (key, value) VALUES (?, ?)",
+        [("schedule_day", "funday"), ("schedule_time", "99:99"), ("timezone", "Nowhere/City")],
+    )
+    conn.commit()
+
+
+def test_build_scheduler_with_bad_stored_schedule_uses_defaults(conn):
+    _store_bad_schedule(conn)
+    s = Settings.load(conn, {})
+    scheduler = build_scheduler(Runner(lambda: None, lambda: s), s)
+    fields = {f.name: str(f) for f in scheduler.get_job("weekly").trigger.fields}
+    assert (fields["day_of_week"], fields["hour"], fields["minute"]) == ("sun", "21", "0")
+    assert str(scheduler.get_job("weekly").trigger.timezone) == "Europe/Paris"
+
+
+def test_runner_now_with_bad_timezone_uses_default(conn):
+    _store_bad_schedule(conn)
+    s = Settings.load(conn, {})
+    assert str(Runner(lambda: None, lambda: s).now().tzinfo) == "Europe/Paris"

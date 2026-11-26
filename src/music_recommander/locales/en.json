@@ -41,6 +41,9 @@
   "settings.error.int": "Must be a whole number.",
   "settings.error.float": "Must be a number.",
   "settings.error.bool": "Must be yes or no.",
+  "settings.error.day": "Must be a day: mon, tue, wed, thu, fri, sat or sun.",
+  "settings.error.time": "Must be a time HH:MM between 00:00 and 23:59.",
+  "settings.error.tz": "Must be a time zone name such as Europe/Paris.",
   "settings.error.schedule": "The new schedule could not be applied: check the day, time and timezone.",
 
   "group.listenbrainz": "ListenBrainz",
