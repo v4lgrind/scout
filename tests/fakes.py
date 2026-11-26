@@ -1,4 +1,7 @@
+from collections.abc import Callable
+
 from music_recommander.listenbrainz import ListenBrainzError, PopularRecording
+from music_recommander.models import Recommendation
 from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
 
 
@@ -46,3 +49,18 @@ class FakeLB:
         if self.raise_popular:
             raise ListenBrainzError("boom")
         return self.popular.get(artist_mbid, [])
+
+
+class FakeLLM:
+    def __init__(
+        self,
+        responses: list[list[Recommendation]] | Callable[[str, str], list[Recommendation]],
+    ):
+        self.responses = responses if callable(responses) else list(responses)
+        self.calls: list[tuple[str, str]] = []
+
+    def recommend(self, system: str, user: str) -> list[Recommendation]:
+        self.calls.append((system, user))
+        if callable(self.responses):
+            return self.responses(system, user)
+        return self.responses.pop(0)

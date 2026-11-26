@@ -1,0 +1,298 @@
+import itertools
+import random
+from collections import Counter
+
+import pytest
+
+from fakes import FakeLB, FakeLLM, FakeMB
+from music_recommander.history import KnownSets
+from music_recommander.listenbrainz import PopularRecording
+from music_recommander.models import (
+    Accepted,
+    ArtistCount,
+    Recommendation,
+    Rejection,
+    ResolvedArtist,
+    TitleHint,
+)
+from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
+from music_recommander.prompting import Profile, load_prompts
+from music_recommander.selection import (
+    Exclusions,
+    InsufficientTracks,
+    SelectionContext,
+    select,
+    validate,
+)
+
+SEEDS = [f"Seed {i}" for i in range(17)]
+KNOWN = [ArtistCount(f"Known {i}", f"k{i}", 50 - i) for i in range(13)]
+TITLES = ("Song", "Old Song", "Lib Song")
+
+
+def build_mb() -> FakeMB:
+    people = [(f"n{i}", f"New {i}") for i in range(300)] + [(a.mbid, a.name) for a in KNOWN]
+    artists = {name: [ArtistCandidate(mbid, name, 100, None, None, None, ())] for mbid, name in people}
+    artists["the beatles"] = [ArtistCandidate("beatles", "The Beatles", 100, "GB", 1960, 1970, ())]
+    recordings = {
+        (mbid, t): [RecordingCandidate(f"{mbid}:{t}", t, 100, (mbid,), ())]
+        for mbid, _ in people
+        for t in TITLES
+    }
+    return FakeMB(artists=artists, recordings=recordings)
+
+
+def build_lb() -> FakeLB:
+    mbids = [f"n{i}" for i in range(300)] + [a.mbid for a in KNOWN]
+    return FakeLB(popular={m: [PopularRecording(f"{m}:Hit", "Hit", 10)] for m in mbids})
+
+
+def rec(artist, seed="Seed 0", titles=("Song",), confidence="medium"):
+    return Recommendation(
+        seed=seed, artist=artist, titles=[TitleHint(title=t) for t in titles], confidence=confidence
+    )
+
+
+def valid_new(seed, n):
+    return rec(f"New {n}", seed)
+
+
+def valid_known(i):
+    return rec(f"Known {i}", f"Known {i}")
+
+
+def seeds_of(user):
+    line = next(x for x in user.splitlines() if x.startswith("SEEDS: "))
+    return line.removeprefix("SEEDS: ").split(", ")
+
+
+def rejected_seeds(user):
+    return [x.removeprefix("- seed: ").split(" | ")[0] for x in user.splitlines() if x.startswith("- seed: ")]
+
+
+def is_replacement(user):
+    return "could not be used" in user
+
+
+def script(new=valid_new, known=valid_known, known_count=13, replace=None):
+    """LLM responder: 3 proposals per seed, `known_count` known proposals, one replacement per rejection.
+
+    Callbacks may return None to drop a proposal; `n` is a global proposal counter.
+    """
+    counter = itertools.count()
+
+    def respond(system, user):
+        if is_replacement(user):
+            out = [replace(seed, next(counter)) for seed in rejected_seeds(user)] if replace else []
+        elif "SEEDS: " in user:
+            out = [new(seed, next(counter)) for seed in seeds_of(user) for _ in range(3)]
+        else:
+            out = [known(i) for i in range(known_count)]
+        return [r for r in out if r is not None]
+
+    return respond
+
+
+def make_ctx(**overrides) -> SelectionContext:
+    values = {
+        "mb": build_mb(),
+        "lb": build_lb(),
+        "llm": FakeLLM(script()),
+        "prompts": load_prompts(),
+        "profile": Profile(recent_top=[], alltime_top=[], successes=[], excluded=[]),
+        "known": KnownSets({a.mbid for a in KNOWN}, {f"known {i}" for i in range(13)} | {"beatles"}),
+        "exclusions": Exclusions(set(), set(), set()),
+        "new_seeds": list(SEEDS),
+        "known_artists": [(a, ["Old Song"]) for a in KNOWN],
+        "played": lambda artist: (set(), {"old song"}),
+        "library_played": set(),
+        "rng": random.Random(0),
+    }
+    values.update(overrides)
+    return SelectionContext(**values)
+
+
+def by_category(result):
+    return Counter(t.category for t in result.tracks)
+
+
+def replacement_calls(llm):
+    return [u for _, u in llm.calls if is_replacement(u)]
+
+
+def test_happy_path_40_new_10_known():
+    ctx = make_ctx()
+    result = select(ctx)
+    assert len(result.tracks) == 50
+    assert by_category(result) == {"new": 40, "known": 10}
+    assert result.stats.rounds == 0
+    assert len(ctx.llm.calls) == 5
+    assert result.stats.llm_calls == 5
+    assert result.stats.proposals == 51 + 13
+    assert result.stats.accepted == 50
+    assert result.rejections == []
+    assert len({t.track.artist_mbid for t in result.tracks}) == 50
+    system = ctx.prompts.system.render()
+    assert all(s == system for s, _ in ctx.llm.calls)
+
+
+def test_known_artist_rejected_as_new():
+    ctx = make_ctx()
+    result = validate(ctx, rec("the beatles"), "new", set())
+    assert isinstance(result, Rejection) and result.reason == "known_artist"
+
+
+def test_recently_suggested_and_not_requested():
+    ctx = make_ctx(exclusions=Exclusions({"n7"}, set(), set()))
+    r = validate(ctx, rec("New 7"), "new", set())
+    assert isinstance(r, Rejection) and r.reason == "recently_suggested"
+    r = validate(ctx, rec("New 8"), "known", set())
+    assert isinstance(r, Rejection) and r.reason == "not_requested"
+
+
+def test_empty_titles_uses_popular_without_rejection():
+    ctx = make_ctx()
+    single = validate(ctx, rec("New 1", titles=()), "new", set())
+    assert isinstance(single, Accepted) and single.source == "fallback"
+    assert single.track.recording_mbid == "n1:Hit"
+
+    ctx = make_ctx(llm=FakeLLM(script(new=lambda seed, n: rec(f"New {n}", seed, titles=()))))
+    result = select(ctx)
+    assert result.rejections == []
+    assert result.stats.rejections == Counter()
+    assert all(t.source == "fallback" for t in result.tracks if t.category == "new")
+    assert result.stats.fallbacks == 40
+
+
+def test_replacement_round_uses_same_seed():
+    def new(seed, n):
+        if n >= 40:
+            return None
+        return rec(f"Ghost {n}", seed) if n < 5 else valid_new(seed, n)
+
+    ctx = make_ctx(llm=FakeLLM(script(new=new, replace=valid_new)))
+    result = select(ctx)
+    assert by_category(result) == {"new": 40, "known": 10}
+    assert result.stats.rounds == 1
+    [prompt] = replacement_calls(ctx.llm)
+    assert rejected_seeds(prompt) == ["Seed 0", "Seed 0", "Seed 0", "Seed 1", "Seed 1"]
+    assert prompt.count("artist not found in MusicBrainz") >= 5
+    assert "New 5" in prompt  # accepted artists are listed
+    assert [(rnd, r.reason) for rnd, r in result.rejections] == [(0, "artist_not_found")] * 5
+    assert result.stats.rejections == Counter({"artist_not_found": 5})
+    replaced = [t for t in result.tracks if t.rec.artist.startswith("New ") and int(t.rec.artist[4:]) >= 51]
+    assert sorted(t.rec.seed for t in replaced) == ["Seed 0", "Seed 0", "Seed 0", "Seed 1", "Seed 1"]
+
+
+def test_stops_after_three_rounds():
+    def new(seed, n):
+        if n >= 40:
+            return None
+        return rec(f"Ghost {n}", seed) if n < 5 else valid_new(seed, n)
+
+    # replacements resolve to real artists but always with invented titles
+    ctx = make_ctx(llm=FakeLLM(script(new=new, replace=lambda seed, n: rec(f"New {n}", seed, ("Fake",)))))
+    result = select(ctx)
+    assert result.stats.rounds == 3
+    assert len(replacement_calls(ctx.llm)) == 3
+    assert sorted({rnd for rnd, _ in result.rejections}) == [0, 1, 2, 3]
+    # after the rounds, the first title_not_found artists get a popular track
+    round1 = [r.artist.mbid for rnd, r in result.rejections if rnd == 1]
+    fallbacks = [t for t in result.tracks if t.source == "fallback"]
+    assert sorted(t.track.artist_mbid for t in fallbacks) == sorted(round1)
+    assert all(t.track.title == "Hit" for t in fallbacks)
+    assert by_category(result) == {"new": 40, "known": 10}
+
+
+def test_fallback_after_rounds_for_invented_titles():
+    invented = lambda seed, n: rec(f"New {n}", seed, ("Fake",))
+    ctx = make_ctx(llm=FakeLLM(script(new=invented, replace=invented)))
+    result = select(ctx)
+    assert result.stats.rounds == 3
+    assert result.stats.fallbacks == 40
+    assert by_category(result) == {"new": 40, "known": 10}
+    assert all(t.source == "fallback" for t in result.tracks if t.category == "new")
+    # 4 new + 1 known + 3 rounds of 51 rejections in chunks of 15 (4 calls each)
+    assert result.stats.llm_calls == 17 == len(ctx.llm.calls)
+    assert all(len(rejected_seeds(p)) <= 15 for p in replacement_calls(ctx.llm))
+    assert result.stats.proposals == 51 * 4 + 13
+    assert result.stats.rejections == Counter({"title_not_found": 51 * 4})
+
+
+def test_known_already_played_rejected():
+    ctx = make_ctx(
+        library_played={("known 1", "lib song")},
+        exclusions=Exclusions(set(), set(), {"k2:Song"}),
+    )
+    played = validate(ctx, rec("Known 0", "Known 0", ("Old Song",)), "known", set())
+    assert isinstance(played, Rejection) and played.reason == "already_played"
+    assert played.artist == ResolvedArtist("k0", "Known 0")
+    library = validate(ctx, rec("Known 1", "Known 1", ("Lib Song",)), "known", set())
+    assert isinstance(library, Rejection) and library.reason == "already_played"
+    recent = validate(ctx, rec("Known 2", "Known 2"), "known", set())
+    assert isinstance(recent, Rejection) and recent.reason == "already_played"
+    fine = validate(ctx, rec("Known 3", "Known 3"), "known", set())
+    assert isinstance(fine, Accepted) and fine.source == "llm"
+
+
+def test_known_fallback_never_played():
+    ctx = make_ctx(played=lambda artist: ({f"{artist.mbid}:Hit"}, {"old song"}))
+    r = validate(ctx, rec("Known 0", "Known 0", ()), "known", set())
+    assert isinstance(r, Rejection) and r.reason == "title_not_found"
+    ctx.lb.popular["k0"].append(PopularRecording("k0:Other", "Other", 5))
+    ok = validate(ctx, rec("Known 0", "Known 0", ()), "known", set())
+    assert isinstance(ok, Accepted) and ok.track.recording_mbid == "k0:Other"
+
+
+def test_shortfall_filled_from_other_category():
+    new = lambda seed, n: valid_new(seed, n) if n < 43 else None
+    ctx = make_ctx(llm=FakeLLM(script(new=new, known_count=7)))
+    result = select(ctx)
+    assert by_category(result) == {"new": 43, "known": 7}
+    assert result.stats.accepted == 50
+
+
+def test_insufficient_raises():
+    new = lambda seed, n: valid_new(seed, n) if n < 23 else None
+    ctx = make_ctx(llm=FakeLLM(script(new=new, known_count=7)))
+    with pytest.raises(InsufficientTracks) as exc:
+        select(ctx)
+    assert exc.value.count == 30
+    assert exc.value.stats.accepted == 30
+    assert str(exc.value) == "only 30 valid tracks (minimum 40)"
+
+
+def test_no_duplicate_artists():
+    new = lambda seed, n: rec("New 0", seed) if n == 3 else valid_new(seed, n)
+    ctx = make_ctx(llm=FakeLLM(script(new=new)))
+    result = select(ctx)
+    dups = [r for _, r in result.rejections if r.reason == "duplicate"]
+    assert [(r.rec.seed, r.rec.artist) for r in dups] == [("Seed 1", "New 0")]
+    mbids = [t.track.artist_mbid for t in result.tracks]
+    assert len(mbids) == len(set(mbids))
+
+
+def test_surplus_trims_low_confidence_first():
+    def new(seed, n):
+        return rec(f"New {n}", seed, confidence="low" if n < 11 else "high")
+
+    result = select(make_ctx(llm=FakeLLM(script(new=new))))
+    assert by_category(result) == {"new": 40, "known": 10}
+    assert all(t.rec.confidence == "high" for t in result.tracks if t.category == "new")
+
+
+def test_short_new_filled_with_extra_known():
+    new = lambda seed, n: valid_new(seed, n) if n < 37 else None
+    ctx = make_ctx(llm=FakeLLM(script(new=new)))
+    result = select(ctx)
+    assert by_category(result) == {"new": 37, "known": 13}
+
+
+def test_already_played_known_falls_back_to_popular():
+    played_titles = lambda i: rec(f"Known {i}", f"Known {i}", ("Old Song",))
+    ctx = make_ctx(llm=FakeLLM(script(known=played_titles, replace=lambda seed, n: None)))
+    result = select(ctx)
+    known = [t for t in result.tracks if t.category == "known"]
+    assert len(known) == 10
+    assert all(t.source == "fallback" and t.track.title == "Hit" for t in known)
+    assert result.stats.rejections == Counter({"already_played": 13})
