@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ t("week.title", week=week) }}{% endblock %}
+{% block content %}
+<h1>{{ t("week.title", week=week) }}</h1>
+<p class="hint"><a href="/">{{ t("week.back") }}</a>{% if published_at %} · {{ t("history.published") }}: {{ published_at }}{% endif %}</p>
+{% if tracks %}
+<ul class="tracks">
+  {% for tr in tracks %}
+  <li>
+    <p class="track-head">
+      <strong>{{ tr.artist_name }}</strong> — {{ tr.title }}
+      {% if tr.liked %}<span class="liked" role="img" aria-label="{{ t("track.liked") }}">❤</span>{% endif %}
+      <span class="badge badge-{{ tr.verdict }}">{{ t("verdict." ~ tr.verdict) }}</span>
+    </p>
+    <p>{{ tr.reason }}</p>
+    <p class="hint">
+      {{ t("category." ~ tr.category) }} · {{ tr.seed }}
+      {% if tr.verdict_signal %} · {{ t("signal." ~ tr.verdict_signal) }}{% endif %}
+      · <a href="https://musicbrainz.org/recording/{{ tr.recording_mbid }}" rel="noopener">{{ t("track.musicbrainz") }}</a>
+    </p>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>{{ t("week.no_tracks") }}</p>
+{% endif %}
+<section>
+  <h2>{{ t("week.rejections") }}</h2>
+  {% if valid_rate is not none %}<p>{{ t("week.valid_rate") }}: {{ valid_rate }}%</p>{% endif %}
+  {% if rejections %}
+  <table>
+    <thead><tr><th scope="col">{{ t("week.reason") }}</th><th scope="col">{{ t("week.count") }}</th></tr></thead>
+    <tbody>
+      {% for reason, n in rejections %}
+      <tr><th scope="row">{{ t("reject." ~ reason) }}</th><td>{{ n }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="hint">{{ t("week.no_rejections") }}</p>
+  {% endif %}
+</section>
+{% endblock %}

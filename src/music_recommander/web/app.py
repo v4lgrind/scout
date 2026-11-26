@@ -17,7 +17,7 @@ from starlette.responses import Response
 from ..db import kv_get, kv_set
 from ..scheduler import Runner
 from ..settings import Settings
-from . import WEB_DIR, routes_setup
+from . import WEB_DIR, routes_main, routes_setup
 from .auth import password_is_set
 
 SESSION_COOKIE = "mr_session"
@@ -92,4 +92,5 @@ def create_app(
 
     app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(routes_setup.router)
+    app.include_router(routes_main.router)
     return app

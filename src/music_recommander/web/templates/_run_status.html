@@ -1,0 +1,20 @@
+<section id="run-status" aria-live="polite"
+  {%- if run.status == "running" %} hx-get="/runs/{{ run_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <p><strong>{{ t("run.status." ~ run.status) }}</strong></p>
+  <ol class="stages">
+    {% for name, state in stages %}
+    <li data-stage="{{ name }}" data-state="{{ state }}"{% if state == "current" %} aria-current="step"{% endif %}>
+      {{ t("stage." ~ name) }} <span class="hint">({{ t("stage.state." ~ state) }})</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if run.error %}<p class="error" role="alert">{{ run.error }}</p>{% endif %}
+  {% if run.warnings %}
+  <h2>{{ t("run.warnings") }}</h2>
+  <ul>
+    {% for w in run.warnings %}<li>{{ w }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if run.status == "success" %}<p><a href="/runs/{{ run_id }}/tracks">{{ t("run.view_tracks") }}</a></p>{% endif %}
+  {% if run.status != "running" %}<p><a href="/">{{ t("week.back") }}</a></p>{% endif %}
+</section>

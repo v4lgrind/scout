@@ -1,0 +1,153 @@
+"""Read-only queries behind the history, week detail and run status pages."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime, tzinfo
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+TIME_FORMAT = "%Y-%m-%d %H:%M"
+
+
+@dataclass(frozen=True)
+class WeekSummary:
+    week: str
+    run_id: int
+    published_at: int
+    tracks: int
+    successes: int
+    failures: int
+    pending: int
+    void: int
+    success_rate: float | None
+
+
+@dataclass(frozen=True)
+class SuggestionRow:
+    artist_name: str
+    title: str
+    category: str
+    seed: str
+    reason: str
+    confidence: str
+    source: str
+    verdict: str
+    verdict_signal: str | None
+    liked: bool
+    recording_mbid: str
+
+
+def zone(tz: str) -> tzinfo:
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        return UTC
+
+
+def format_time(ts: int | None, tz: str) -> str:
+    if ts is None:
+        return ""
+    return datetime.fromtimestamp(ts, zone(tz)).strftime(TIME_FORMAT)
+
+
+def iso_week(ts: int, tz: str) -> str:
+    year, week, _ = datetime.fromtimestamp(ts, zone(tz)).isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+def list_weeks(conn: sqlite3.Connection, tz: str) -> list[WeekSummary]:
+    """One entry per run that published at least one suggestion, latest first."""
+    rows = conn.execute(
+        "SELECT run_id, MIN(published_at) AS published_at, COUNT(*) AS tracks, "
+        "SUM(verdict = 'success') AS successes, SUM(verdict = 'failure') AS failures, "
+        "SUM(verdict = 'pending') AS pending, SUM(verdict = 'void') AS void "
+        "FROM suggestions GROUP BY run_id HAVING MIN(published_at) IS NOT NULL "
+        "ORDER BY published_at DESC, run_id DESC"
+    ).fetchall()
+    weeks = []
+    for r in rows:
+        decided = r["successes"] + r["failures"]
+        weeks.append(
+            WeekSummary(
+                week=iso_week(r["published_at"], tz),
+                run_id=r["run_id"],
+                published_at=r["published_at"],
+                tracks=r["tracks"],
+                successes=r["successes"],
+                failures=r["failures"],
+                pending=r["pending"],
+                void=r["void"],
+                success_rate=r["successes"] / decided if decided else None,
+            )
+        )
+    return weeks
+
+
+def run_week(conn: sqlite3.Connection, run_id: int, tz: str) -> str | None:
+    """ISO week of a run: its publication, else its start. None for an unknown run."""
+    row = conn.execute(
+        "SELECT COALESCE((SELECT MIN(published_at) FROM suggestions WHERE run_id = r.id), r.started_at) AS ts "
+        "FROM runs r WHERE r.id = ?",
+        (run_id,),
+    ).fetchone()
+    return iso_week(row["ts"], tz) if row else None
+
+
+def week_detail(conn: sqlite3.Connection, run_id: int) -> list[SuggestionRow]:
+    rows = conn.execute("SELECT * FROM suggestions WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
+    return [
+        SuggestionRow(
+            artist_name=r["artist_name"],
+            title=r["title"],
+            category=r["category"],
+            seed=r["seed"],
+            reason=r["reason"],
+            confidence=r["confidence"],
+            source=r["source"],
+            verdict=r["verdict"],
+            verdict_signal=r["verdict_signal"],
+            liked=r["liked_at"] is not None,
+            recording_mbid=r["recording_mbid"],
+        )
+        for r in rows
+    ]
+
+
+def rejection_counts(conn: sqlite3.Connection, run_id: int) -> list[tuple[str, int]]:
+    rows = conn.execute(
+        "SELECT reason, COUNT(*) AS n FROM rejections WHERE run_id = ? GROUP BY reason ORDER BY n DESC, reason",
+        (run_id,),
+    ).fetchall()
+    return [(r["reason"], r["n"]) for r in rows]
+
+
+def _json(text: str | None, default: Any) -> Any:
+    try:
+        value = json.loads(text or "")
+    except ValueError:
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def run_stats(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
+    row = conn.execute("SELECT stats FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return _json(row["stats"], {}) if row else {}
+
+
+def run_status(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
+    """Live state of a run, or None when the id is unknown."""
+    row = conn.execute(
+        "SELECT status, stage, error, warnings, stats FROM runs WHERE id = ?", (run_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "status": row["status"],
+        "stage": row["stage"],
+        "error": row["error"],
+        "warnings": _json(row["warnings"], []),
+        "stats": _json(row["stats"], {}),
+    }

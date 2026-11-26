@@ -1,0 +1,212 @@
+import json
+import re
+from datetime import UTC, datetime
+from typing import get_args
+
+import pytest
+
+from music_recommander.db import kv_set
+from music_recommander.i18n import t
+from music_recommander.models import RejectReason
+from music_recommander.settings import Settings, save_settings
+from music_recommander.web import queries
+from web_helpers import client_for, configure, csrf, logged_in_client, login
+
+
+def ts(y, mo, d, h=12, mi=0):
+    return int(datetime(y, mo, d, h, mi, tzinfo=UTC).timestamp())
+
+
+def add_run(conn, started=None, status="success", stage="done", error=None, warnings=(), stats=None):
+    cur = conn.execute(
+        "INSERT INTO runs (trigger, started_at, status, stage, error, warnings, stats) VALUES (?,?,?,?,?,?,?)",
+        ("manual", started or ts(2026, 11, 22), status, stage, error, json.dumps(list(warnings)), json.dumps(stats or {})),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def add_sug(conn, run_id, verdict="pending", published=None, liked=None, title="Song", reason="Because", **kw):
+    conn.execute(
+        "INSERT INTO suggestions (run_id, category, seed, artist_name, artist_mbid, title, recording_mbid, reason, "
+        "confidence, source, published_at, liked_at, verdict, verdict_signal) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (run_id, kw.get("category", "new"), "Seed", kw.get("artist", "Artist"), "a-mbid", title, kw.get("mbid", "rec-1"),
+         reason, "high", "llm", published, liked, verdict, kw.get("signal")),
+    )
+    conn.commit()
+
+
+class FakeRunner:
+    def __init__(self, result=42, running=False):
+        self.result, self.running = result, running
+
+    def run_manual(self):
+        return self.result
+
+    def is_running(self):
+        return self.running
+
+
+def published_run(conn, published, verdicts):
+    run_id = add_run(conn, started=published - 600)
+    for i, v in enumerate(verdicts):
+        add_sug(conn, run_id, verdict=v, published=published, title=f"Song {i}", mbid=f"rec-{run_id}-{i}")
+    return run_id
+
+
+def test_history_lists_weeks_with_success_rate(conn):
+    first = published_run(conn, ts(2026, 11, 8), ["success", "failure"])
+    second = published_run(conn, ts(2026, 11, 15), ["success", "success", "success", "failure", "void", "pending"])
+    client = logged_in_client(conn)
+
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "75%" in page.text and "50%" in page.text
+    assert "2026-W45" in page.text and "2026-W46" in page.text
+    assert f"/runs/{first}/tracks" in page.text and f"/runs/{second}/tracks" in page.text
+    assert page.text.index("2026-W46") < page.text.index("2026-W45")  # latest first
+
+
+def test_list_weeks_counts_and_excludes_unpublished_runs(conn):
+    run_id = published_run(conn, ts(2026, 11, 15), ["success", "failure", "void", "pending", "pending"])
+    add_sug(conn, run_id, verdict="success", published=ts(2026, 11, 16))  # MIN(published_at) wins
+    unpublished = add_run(conn)
+    add_sug(conn, unpublished, published=None)
+    only_void = published_run(conn, ts(2026, 11, 1), ["void"])
+
+    weeks = {w.run_id: w for w in queries.list_weeks(conn, "UTC")}
+    assert unpublished not in weeks
+    w = weeks[run_id]
+    assert (w.tracks, w.successes, w.failures, w.pending, w.void) == (6, 2, 1, 2, 1)
+    assert w.published_at == ts(2026, 11, 15) and w.success_rate == pytest.approx(2 / 3)
+    assert weeks[only_void].success_rate is None
+
+
+def test_week_label_uses_timezone(conn):
+    # Sunday 23:30 UTC is already Monday in Paris: next ISO week.
+    run_id = published_run(conn, ts(2026, 11, 15, 23, 30), ["success"])
+    assert queries.list_weeks(conn, "UTC")[0].week == "2026-W46"
+    assert queries.list_weeks(conn, "Europe/Paris")[0].week == "2026-W47"
+    assert run_id
+
+
+def test_week_detail_shows_reason_and_like(conn):
+    run_id = add_run(conn)
+    add_sug(conn, run_id, verdict="success", published=ts(2026, 11, 22), liked=ts(2026, 11, 23),
+            reason="Shares <b>moody</b> synths", title="Liked Song", mbid="mbid-liked", signal="favorite")
+    add_sug(conn, run_id, verdict="pending", published=ts(2026, 11, 22), title="Plain Song", mbid="mbid-plain")
+    client = logged_in_client(conn)
+
+    page = client.get(f"/runs/{run_id}/tracks")
+    assert page.status_code == 200
+    assert "Shares &lt;b&gt;moody&lt;/b&gt; synths" in page.text
+    assert "https://musicbrainz.org/recording/mbid-liked" in page.text
+    assert page.text.count("❤") == 1 and t("track.liked") in page.text
+    assert t("verdict.success") in page.text and t("verdict.pending") in page.text
+    assert "2026-W47" in page.text
+    assert client.get("/runs/9999/tracks").status_code == 404
+
+
+def test_week_detail_rejection_breakdown_and_valid_rate(conn):
+    run_id = add_run(conn, stats={"valid_rate": 62.5})
+    add_sug(conn, run_id, published=ts(2026, 11, 22))
+    for reason, n in (("artist_not_found", 2), ("duplicate", 1)):
+        for _ in range(n):
+            conn.execute(
+                "INSERT INTO rejections (run_id, round, category, seed, artist, titles, reason) VALUES (?,?,?,?,?,?,?)",
+                (run_id, 1, "new", "s", "a", "[]", reason),
+            )
+    conn.commit()
+    page = logged_in_client(conn).get(f"/runs/{run_id}/tracks").text
+    assert t("reject.artist_not_found") in page and t("reject.duplicate") in page
+    assert "62.5%" in page
+    assert queries.rejection_counts(conn, run_id) == [("artist_not_found", 2), ("duplicate", 1)]
+
+
+def test_times_use_configured_timezone(conn):
+    run_id = add_run(conn)
+    add_sug(conn, run_id, published=ts(2026, 11, 22, 20, 5))
+    configure(conn)
+    save_settings(conn, Settings.load(conn, {}), {"timezone": "Asia/Tokyo"})
+    client = client_for(conn)
+    login(client)
+    assert "2026-11-23 05:05" in client.get(f"/runs/{run_id}/tracks").text
+
+
+def test_run_now_redirects_to_run_page(conn):
+    client = logged_in_client(conn, runner=FakeRunner(42))
+    r = client.post("/run", data={"csrf": csrf(client, "/")})
+    assert r.status_code == 303 and r.headers["location"] == "/runs/42"
+
+
+def test_run_now_busy_flashes_once(conn):
+    client = logged_in_client(conn, runner=FakeRunner(None))
+    r = client.post("/run", data={"csrf": csrf(client, "/")})
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert t("run.busy") in client.get("/").text
+    assert t("run.busy") not in client.get("/").text
+
+
+def test_run_now_requires_csrf(conn):
+    client = logged_in_client(conn, runner=FakeRunner(42))
+    assert client.post("/run", data={"csrf": "wrong"}).status_code == 400
+
+
+def test_status_partial_stops_polling_when_done(conn):
+    running = add_run(conn, status="running", stage="generate")
+    done = add_run(conn, status="success", stage="done")
+    client = logged_in_client(conn)
+
+    live = client.get(f"/runs/{running}/status").text
+    assert 'hx-trigger="every 2s"' in live and 'hx-swap="outerHTML"' in live
+    assert f'hx-get="/runs/{running}/status"' in live
+    finished = client.get(f"/runs/{done}/status").text
+    assert "hx-trigger" not in finished and "hx-get" not in finished
+    assert client.get("/runs/9999/status").status_code == 404
+    assert client.get("/runs/9999").status_code == 404
+
+
+def test_run_page_marks_stages(conn):
+    running = add_run(conn, status="running", stage="learn")
+    client = logged_in_client(conn)
+    page = client.get(f"/runs/{running}").text
+    assert f'hx-get="/runs/{running}/status"' in page
+    stages = re.findall(r'data-stage="(\w+)" data-state="(\w+)"', page)
+    assert stages == [("sync", "done"), ("learn", "current"), ("generate", "pending"),
+                      ("publish", "pending"), ("done", "pending")]
+
+
+def test_run_page_failure_shows_escaped_error_and_warnings(conn):
+    run_id = add_run(conn, status="failed", stage="generate", error="<script>boom</script>", warnings=["LB slow"])
+    page = logged_in_client(conn).get(f"/runs/{run_id}/status").text
+    assert "&lt;script&gt;boom&lt;/script&gt;" in page and "<script>boom" not in page
+    assert "LB slow" in page
+    assert re.findall(r'data-stage="(\w+)" data-state="(\w+)"', page)[2] == ("generate", "failed")
+
+
+def test_playlist_link_in_header(conn):
+    client = logged_in_client(conn)
+    assert "listenbrainz.org/playlist/" not in client.get("/").text
+    kv_set(conn, "playlist_mbid", "abc-123")
+    page = client.get("/").text
+    assert 'href="https://listenbrainz.org/playlist/abc-123"' in page
+    assert 'href="https://listenbrainz.org/playlist/abc-123"' in client.get("/settings").text
+
+
+def test_empty_state_explains_first_run_and_explo(conn):
+    page = logged_in_client(conn).get("/").text
+    assert t("history.empty") in page and t("history.empty_explo") in page
+    assert 'action="/run"' in page
+
+
+def test_dynamic_locale_keys_exist():
+    from music_recommander.web.routes_main import STAGES
+
+    keys = [f"stage.{s}" for s in STAGES]
+    keys += [f"stage.state.{s}" for s in ("done", "current", "failed", "pending")]
+    keys += [f"run.status.{s}" for s in ("running", "success", "failed", "insufficient")]
+    keys += [f"verdict.{v}" for v in ("success", "failure", "void", "pending")]
+    keys += [f"category.{c}" for c in ("new", "known")]
+    keys += [f"signal.{s}" for s in ("favorite", "relisten", "superseded", "never_downloaded", "timeout")]
+    keys += [f"reject.{r}" for r in get_args(RejectReason)]
+    assert [k for k in keys if t(k) == k] == []

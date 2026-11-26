@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ t("history.title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("history.title") }}</h1>
+<form method="post" action="/run" class="run-now">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">{{ t("run.now") }}</button>
+</form>
+{% if weeks %}
+<table>
+  <thead>
+    <tr>
+      <th scope="col">{{ t("history.week") }}</th>
+      <th scope="col">{{ t("history.published") }}</th>
+      <th scope="col">{{ t("history.tracks") }}</th>
+      <th scope="col">{{ t("history.success_rate") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for w in weeks %}
+    <tr>
+      <th scope="row"><a href="/runs/{{ w.run_id }}/tracks">{{ w.week }}</a></th>
+      <td>{{ published[loop.index0] }}</td>
+      <td>{{ w.tracks }}</td>
+      <td>
+        {% if w.success_rate is none %}{{ t("history.rate_none") }}{% else %}{{ (w.success_rate * 100) | round | int }}%{% endif %}
+        <span class="hint">({{ w.successes }}/{{ w.successes + w.failures }})</span>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<section class="empty">
+  <h2>{{ t("history.empty_title") }}</h2>
+  <p>{{ t("history.empty") }}</p>
+  <p>{{ t("history.empty_explo") }}</p>
+</section>
+{% endif %}
+{% endblock %}

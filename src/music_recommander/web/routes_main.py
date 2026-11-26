@@ -1,0 +1,101 @@
+"""History, week detail and manual runs with live status."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from starlette.responses import Response
+
+from ..i18n import t
+from . import load_settings, queries, render, templates
+from .auth import CsrfForm
+
+router = APIRouter()
+
+STAGES = ("sync", "learn", "generate", "publish", "done")
+
+
+def _tz(request: Request) -> str:
+    return str(load_settings(request).get("timezone"))
+
+
+def stage_states(status: str, stage: str | None) -> list[tuple[str, str]]:
+    """(stage, state) pairs; state is done, current, failed or pending."""
+    current = STAGES.index(stage) if stage in STAGES else -1
+    states = []
+    for i, name in enumerate(STAGES):
+        if status == "success" or i < current:
+            state = "done"
+        elif i == current:
+            state = "current" if status == "running" else "failed"
+        else:
+            state = "pending"
+        states.append((name, state))
+    return states
+
+
+@router.get("/")
+def history(request: Request) -> Response:
+    tz = _tz(request)
+    weeks = queries.list_weeks(request.app.state.conn, tz)
+    return render(
+        request,
+        "history.html",
+        weeks=weeks,
+        published=[queries.format_time(w.published_at, tz) for w in weeks],
+    )
+
+
+@router.post("/run")
+def run_now(request: Request, form: CsrfForm) -> Response:
+    run_id = request.app.state.runner.run_manual()
+    if run_id is None:
+        request.session["flash"] = t("run.busy")
+        return RedirectResponse("/", status_code=303)
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.get("/runs/{run_id}/tracks")
+def week(request: Request, run_id: int) -> Response:
+    conn = request.app.state.conn
+    tz = _tz(request)
+    label = queries.run_week(conn, run_id, tz)
+    if label is None:
+        raise HTTPException(status_code=404)
+    stats = queries.run_stats(conn, run_id)
+    published = conn.execute(
+        "SELECT MIN(published_at) AS p FROM suggestions WHERE run_id = ?", (run_id,)
+    ).fetchone()["p"]
+    return render(
+        request,
+        "week.html",
+        run_id=run_id,
+        week=label,
+        published_at=queries.format_time(published, tz),
+        tracks=queries.week_detail(conn, run_id),
+        rejections=queries.rejection_counts(conn, run_id),
+        valid_rate=stats.get("valid_rate"),
+    )
+
+
+def _status_context(request: Request, run_id: int) -> dict[str, object]:
+    conn = request.app.state.conn
+    status = queries.run_status(conn, run_id)
+    if status is None:
+        raise HTTPException(status_code=404)
+    return {
+        "run_id": run_id,
+        "run": status,
+        "stages": stage_states(status["status"], status["stage"]),
+    }
+
+
+@router.get("/runs/{run_id}")
+def run_page(request: Request, run_id: int) -> Response:
+    return render(request, "run.html", **_status_context(request, run_id))
+
+
+@router.get("/runs/{run_id}/status")
+def run_status(request: Request, run_id: int) -> Response:
+    context = _status_context(request, run_id)
+    return templates.TemplateResponse(request, "_run_status.html", context)

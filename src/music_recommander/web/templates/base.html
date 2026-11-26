@@ -12,6 +12,7 @@
     <a class="brand" href="/">{{ app_name }}</a>
     {% block nav %}
     <nav aria-label="{{ t("nav.label") }}">
+      {% if playlist_url %}<a href="{{ playlist_url }}" rel="noopener">{{ t("nav.playlist") }}</a>{% endif %}
       <a href="/settings">{{ t("nav.settings") }}</a>
       {% if request.session.get("user") %}
       <form method="post" action="/logout" class="inline">
@@ -23,6 +24,7 @@
     {% endblock %}
   </header>
   <main>
+    {% if flash %}<p class="notice" role="status">{{ flash }}</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
 </body>

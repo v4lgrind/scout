@@ -10,11 +10,13 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
 from .. import APP_NAME
+from ..db import kv_get
 from ..i18n import t
 from ..settings import Settings
 from .auth import csrf_token
 
 WEB_DIR = Path(__file__).parent
+PLAYLIST_URL = "https://listenbrainz.org/playlist/"
 
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.trim_blocks = True
@@ -30,4 +32,7 @@ def load_settings(request: Request) -> Settings:
 
 def render(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
     context["csrf"] = csrf_token(request.session)
+    context["flash"] = request.session.pop("flash", None)  # shown once
+    mbid = kv_get(request.app.state.conn, "playlist_mbid")
+    context["playlist_url"] = f"{PLAYLIST_URL}{mbid}" if mbid else None
     return templates.TemplateResponse(request, name, context, status_code=status_code)
