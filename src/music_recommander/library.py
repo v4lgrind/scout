@@ -1,0 +1,100 @@
+from typing import Any, Protocol
+
+import httpx
+
+from music_recommander.models import LibTrack
+from music_recommander.normalize import norm_name, norm_title
+
+_PAGE_SIZE = 1000
+_MBID_KEY = "MusicBrainzRecording"
+
+
+class LibraryUnavailable(Exception):
+    pass
+
+
+class LibrarySource(Protocol):
+    explo_path: str
+
+    def tracks(self) -> list[LibTrack]: ...
+
+
+def _to_track(item: dict[str, Any]) -> LibTrack:
+    artists = tuple(item.get("Artists") or ())
+    if not artists and item.get("AlbumArtist"):
+        artists = (item["AlbumArtist"],)
+    return LibTrack(
+        title=item.get("Name", ""),
+        artists=artists,
+        path=item.get("Path", ""),
+        recording_mbid=(item.get("ProviderIds") or {}).get(_MBID_KEY) or None,
+        favorite=bool((item.get("UserData") or {}).get("IsFavorite", False)),
+    )
+
+
+class JellyfinLibrary:
+    def __init__(
+        self,
+        http: httpx.Client,
+        url: str,
+        api_key: str,
+        user_name: str,
+        explo_path: str,
+    ) -> None:
+        self._http = http
+        self._base = url.rstrip("/")
+        self._headers = {"Authorization": f'MediaBrowser Token="{api_key}"'}
+        self._user_name = user_name
+        self.explo_path = explo_path
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        try:
+            resp = self._http.get(self._base + path, params=params, headers=self._headers)
+            resp.raise_for_status()
+            return resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise LibraryUnavailable(f"Jellyfin request failed: {exc}") from exc
+
+    def _user_id(self) -> str:
+        wanted = self._user_name.casefold()
+        for user in self._get("/Users"):
+            if user.get("Name", "").casefold() == wanted:
+                return user["Id"]
+        raise LibraryUnavailable("Jellyfin user not found")
+
+    def tracks(self) -> list[LibTrack]:
+        user_id = self._user_id()
+        out: list[LibTrack] = []
+        start = 0
+        while True:
+            data = self._get(
+                f"/Users/{user_id}/Items",
+                {
+                    "IncludeItemTypes": "Audio",
+                    "Recursive": "true",
+                    "Fields": "Path,ProviderIds",
+                    "EnableUserData": "true",
+                    "StartIndex": start,
+                    "Limit": _PAGE_SIZE,
+                },
+            )
+            items = data.get("Items") or []
+            out.extend(_to_track(i) for i in items)
+            start += _PAGE_SIZE
+            if not items or start >= data.get("TotalRecordCount", 0):
+                return out
+
+
+def track_matches(
+    lib: LibTrack, artist_name: str, title: str, recording_mbid: str | None
+) -> bool:
+    if lib.recording_mbid and recording_mbid and lib.recording_mbid == recording_mbid:
+        return True
+    if norm_title(lib.title) != norm_title(title):
+        return False
+    wanted = norm_name(artist_name)
+    return any(norm_name(a) == wanted for a in lib.artists)
+
+
+def in_explo(lib: LibTrack, explo_path: str) -> bool:
+    return lib.path.startswith(explo_path)
