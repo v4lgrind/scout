@@ -249,6 +249,11 @@ def test_build_deps(conn):
     assert deps.llm.model == "model"
 
 
+def test_build_deps_streams_by_default_and_can_disable(conn):
+    assert build_deps(conn, Settings.load(conn, ENV)).llm._stream is True
+    assert build_deps(conn, Settings.load(conn, ENV | {"LLM_STREAM": "false"})).llm._stream is False
+
+
 def test_deps_close_closes_owned_http_client(conn):
     import httpx
 

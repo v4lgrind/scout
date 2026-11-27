@@ -123,6 +123,7 @@ def build_deps(
             model_override or str(settings.get("llm_model")),
             api_key=str(api_key) if api_key else None,
             temperature=float(settings.get("llm_temperature")),  # always set: has a default
+            stream=bool(settings.get("llm_stream")),
         ),
         library=library,
         prompts=load_prompts(prompt_dir),

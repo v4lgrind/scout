@@ -110,3 +110,56 @@ def test_malformed_base_url_raises_llmerror(url):
         client.list_models()
     with pytest.raises(LLMError):
         client.recommend("s", "u")
+
+
+def sse(*chunks: dict, done: bool = True) -> httpx.Response:
+    lines = [f"data: {json.dumps(c)}\n\n" for c in chunks]
+    if done:
+        lines.append("data: [DONE]\n\n")
+    return httpx.Response(200, text="".join(lines), headers={"content-type": "text/event-stream"})
+
+
+def delta(**kw) -> dict:
+    return {"choices": [{"delta": kw}]}
+
+
+@respx.mock
+def test_streaming_reassembles_content_and_ignores_reasoning():
+    payload = json.dumps(GOOD)
+    half = len(payload) // 2
+    route = respx.post(f"{BASE}/chat/completions").mock(
+        return_value=sse(
+            delta(role="assistant"),
+            delta(reasoning_content="thinking about Radiohead..."),
+            delta(content=payload[:half]),
+            delta(content=payload[half:]),
+            {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+        )
+    )
+    recs = client(stream=True).recommend("sys", "user")
+    assert [r.artist for r in recs] == [r["artist"] for r in GOOD["recommendations"]]
+    body = json.loads(route.calls[0].request.content)
+    assert body["stream"] is True
+
+
+@respx.mock
+def test_streaming_without_done_marker_still_parses():
+    route = respx.post(f"{BASE}/chat/completions").mock(
+        return_value=sse(delta(content=json.dumps(GOOD)), done=False)
+    )
+    assert len(client(stream=True).recommend("sys", "user")) == len(GOOD["recommendations"])
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_streaming_http_error_raises_llmerror():
+    respx.post(f"{BASE}/chat/completions").respond(524)
+    with pytest.raises(LLMError):
+        client(stream=True).recommend("sys", "user")
+
+
+@respx.mock
+def test_non_streaming_request_has_no_stream_flag():
+    route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion(json.dumps(GOOD)))
+    client().recommend("sys", "user")
+    assert "stream" not in json.loads(route.calls[0].request.content)

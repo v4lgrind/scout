@@ -66,6 +66,7 @@ Settings can be set in the web UI or with environment variables. Environment var
 | `LLM_API_KEY` | - | API key for the LLM server, if it needs one. **Secret.** |
 | `LLM_MODEL` | - | Model name to ask for (required). |
 | `LLM_TEMPERATURE` | `0.5` | Sampling temperature. |
+| `LLM_STREAM` | `true` | Stream LLM responses. Keeps reverse proxies such as Cloudflare (100 s limit) from cutting long generations; set `false` if your server does not support streaming. |
 | `JELLYFIN_URL` | - | Jellyfin base URL (optional; enables favorites as a like signal). |
 | `JELLYFIN_API_KEY` | - | Jellyfin API key. **Secret.** |
 | `JELLYFIN_USER` | - | Jellyfin user whose favorites are read. |

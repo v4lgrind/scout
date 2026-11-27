@@ -17,6 +17,7 @@ services:
       # - LLM_API_KEY=
       # - LLM_MODEL=
       # - LLM_TEMPERATURE=0.5
+      # - LLM_STREAM=true
       # - JELLYFIN_URL=
       # - JELLYFIN_API_KEY=
       # - JELLYFIN_USER=

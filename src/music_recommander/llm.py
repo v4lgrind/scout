@@ -61,6 +61,7 @@ class LLMClient:
         api_key: str | None = None,
         temperature: float = 0.5,
         timeout: float = 300,
+        stream: bool = False,
     ) -> None:
         self._http = http
         self._base = base_url.rstrip("/")
@@ -68,6 +69,9 @@ class LLMClient:
         self._api_key = api_key
         self._temperature = temperature
         self._timeout = timeout
+        # Streaming keeps the connection busy, so proxies such as Cloudflare
+        # (100 s idle cut-off) don't drop long generations.
+        self._stream = stream
 
     @property
     def model(self) -> str:
@@ -89,16 +93,37 @@ class LLMClient:
                 "json_schema": {"name": "recommendations", "schema": RESPONSE_SCHEMA, "strict": True},
             },
         }
+        url = f"{self._base}/chat/completions"
         try:
-            resp = self._http.post(
-                f"{self._base}/chat/completions", json=body, headers=self._headers(), timeout=self._timeout
-            )
+            if self._stream:
+                return self._call_streaming(url, {**body, "stream": True})
+            resp = self._http.post(url, json=body, headers=self._headers(), timeout=self._timeout)
             resp.raise_for_status()
             return resp.json()["choices"][0]["message"]["content"] or ""
         except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL: malformed base URL
             raise LLMError(f"LLM request failed: {exc}") from exc
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"unexpected LLM response shape: {exc}") from exc
+
+    def _call_streaming(self, url: str, body: dict) -> str:
+        """Read an OpenAI-style SSE stream and return the concatenated answer.
+
+        Only `delta.content` is kept: `reasoning_content` (thinking models) is not the answer.
+        """
+        parts: list[str] = []
+        with self._http.stream("POST", url, json=body, headers=self._headers(), timeout=self._timeout) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                for choice in json.loads(data).get("choices") or []:
+                    content = (choice.get("delta") or {}).get("content")
+                    if content:
+                        parts.append(content)
+        return "".join(parts)
 
     def recommend(self, system: str, user: str) -> list[Recommendation]:
         last: Exception | None = None

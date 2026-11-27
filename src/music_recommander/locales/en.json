@@ -60,6 +60,7 @@
   "field.llm_api_key": "API key (optional)",
   "field.llm_model": "Model",
   "field.llm_temperature": "Temperature",
+  "field.llm_stream": "Stream responses (keeps proxies such as Cloudflare from cutting long generations)",
   "field.jellyfin_url": "Jellyfin URL",
   "field.jellyfin_api_key": "Jellyfin API key",
   "field.jellyfin_user": "Jellyfin username",
