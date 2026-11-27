@@ -258,6 +258,22 @@ class _Selection:
             pending["known"] = self.check(0, "known", known)
         return pending
 
+    def avoid_names(self, category: Category) -> list[str]:
+        """Artists the next replacement must not propose.
+
+        New mode also lists every artist rejected in earlier rounds: the prompt only shows the
+        current chunk, so without this the model re-proposes them round after round.
+        Known mode keeps the same artist on purpose, so its rejections are not listed.
+        """
+        names = [a.track.artist_name for c in _CATEGORIES for a in self.accepted[c]]
+        if category == "new":
+            names += [r.rec.artist for _, r in self.rejections if r.category == "new"]
+        unique: dict[str, str] = {}
+        for name in names:
+            if norm_name(name):
+                unique.setdefault(norm_name(name), name)
+        return list(unique.values())
+
     def replace(self, pending: dict[Category, list[Rejection]]) -> None:
         for rnd in range(1, MAX_ROUNDS + 1):
             todo = [c for c in _CATEGORIES if self.under_quota(c) and pending[c]]
@@ -267,7 +283,7 @@ class _Selection:
             nxt: dict[Category, list[Rejection]] = {"new": [], "known": []}
             for category in todo:
                 for chunk in _chunks(pending[category], MAX_REPLACEMENTS_PER_CALL):
-                    names = [a.track.artist_name for c in _CATEGORIES for a in self.accepted[c]]
+                    names = self.avoid_names(category)
                     user = render_replacement(self.ctx.prompts, chunk, names, category)
                     nxt[category] += self.check(rnd, category, self.ask(user))
             pending = nxt

@@ -205,6 +205,31 @@ def test_stops_after_three_rounds():
     assert by_category(result) == {"new": 40, "known": 10}
 
 
+def test_later_rounds_still_forbid_artists_rejected_in_earlier_rounds():
+    def new(seed, n):
+        if n >= 40:
+            return None
+        return rec(f"Ghost {n}", seed) if n < 5 else valid_new(seed, n)
+
+    ctx = make_ctx(llm=FakeLLM(script(new=new, replace=lambda seed, n: rec(f"New {n}", seed, ("Fake",)))))
+    select(ctx)
+    rounds = replacement_calls(ctx.llm)
+    assert len(rounds) == 3
+    for later in rounds[1:]:
+        avoid = later.split("Do not reuse", 1)[1]
+        assert all(f"Ghost {i}" in avoid for i in range(5))
+
+
+def test_known_mode_does_not_forbid_its_own_rejected_artists():
+    played = lambda artist: (set(), {"song", "old song"})  # every known proposal is already played
+    ctx = make_ctx(played=played, llm=FakeLLM(script(replace=lambda seed, n: rec(seed, seed))))
+    select(ctx)
+    known_prompts = [p for p in replacement_calls(ctx.llm) if "keep the same artist" in p]
+    assert known_prompts
+    avoid = known_prompts[-1].split("Do not use", 1)[1]
+    assert "Known 0" not in avoid
+
+
 def test_fallback_after_rounds_for_invented_titles():
     invented = lambda seed, n: rec(f"New {n}", seed, ("Fake",))
     ctx = make_ctx(llm=FakeLLM(script(new=invented, replace=invented)))

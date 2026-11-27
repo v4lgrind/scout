@@ -420,3 +420,14 @@ def test_musicbrainz_outage_keeps_partial_stats(conn):
     assert result.stats.proposals > 0 and result.stats.mb_unavailable == 3
     stats = json.loads(run_row(conn, result.run_id)["stats"])
     assert stats["proposals"] > 0 and stats["mb_unavailable"] == 3
+
+
+def test_excluded_names_keep_recent_suggestions_first_and_dedupe():
+    from music_recommander.pipeline import MAX_EXCLUDED, _excluded_names
+
+    known = [f"Artist {i}" for i in range(MAX_EXCLUDED + 50)]
+    names = _excluded_names(known, {"Suggested B", "suggested  a", "Artist 3"})
+    assert len(names) == MAX_EXCLUDED
+    assert names[:3] == ["Artist 3", "Suggested B", "suggested  a"]  # sorted, before the known artists
+    assert names.count("Artist 3") == 1
+

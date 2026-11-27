@@ -73,4 +73,4 @@ def test_replacement_known_mode_allows_same_artist():
     assert "rejected artist" not in known
     assert "Do not use any of these accepted artists:\nOther" in known
     new = render_replacement(load_prompts(), [rej()], ["Other"], "new")
-    assert "Do not reuse any rejected artist or any of these accepted artists:\nOther" in new
+    assert "Do not reuse any rejected artist or any of these artists (accepted, or rejected in an earlier round):\nOther" in new
