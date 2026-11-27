@@ -178,7 +178,7 @@ def test_browse_recordings_defaults_score_100():
     params = route.calls[0].request.url.params
     assert params["artist"] == "a1"
     assert params["limit"] == "100"
-    assert params["inc"] == "releases"
+    assert params["inc"] == "artist-credits"
     assert params["fmt"] == "json"
     assert rec.score == 100
     assert rec.artist_mbids == ()

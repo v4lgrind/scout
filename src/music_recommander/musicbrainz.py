@@ -143,6 +143,6 @@ class MusicBrainzClient:
         self, artist_mbid: str, limit: int = 100
     ) -> list[RecordingCandidate]:
         data = self._request(
-            "/recording", {"artist": artist_mbid, "limit": limit, "inc": "releases"}
+            "/recording", {"artist": artist_mbid, "limit": limit, "inc": "artist-credits"}
         )
         return [_parse_recording(r) for r in data.get("recordings", [])]
