@@ -187,3 +187,15 @@ def test_env_llm_key_untouched_by_server_change(conn):
     s = Settings.load(conn, {"LLM_API_KEY": "sk-env"})
     save_settings(conn, s, {"llm_base_url": "http://b.test/v1"})
     assert Settings.load(conn, {"LLM_API_KEY": "sk-env"}).get("llm_api_key") == "sk-env"
+
+
+def test_prefetch_time_validated_and_defaulted(conn):
+    for value in ("24:00", "3:30", "abc"):
+        assert "prefetch_time" in save_settings(conn, Settings.load(conn, {}), {"prefetch_time": value})
+    assert Settings.load(conn, {}).get("prefetch_time") == "03:30"
+    assert save_settings(conn, Settings.load(conn, {}), {"prefetch_time": "02:15"}) == {}
+    assert Settings.load(conn, {}).get("prefetch_time") == "02:15"
+
+
+def test_invalid_env_prefetch_time_falls_back(conn):
+    assert Settings.load(conn, {"PREFETCH_TIME": "99:99"}).get("prefetch_time") == "03:30"

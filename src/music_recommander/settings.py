@@ -46,6 +46,7 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("jellyfin_explo_path", "JELLYFIN_EXPLO_PATH", "/music/explo/", group="jellyfin"),
     FieldDef("schedule_day", "SCHEDULE_DAY", "sun", kind="day", group="schedule"),
     FieldDef("schedule_time", "SCHEDULE_TIME", "21:00", kind="time", group="schedule"),
+    FieldDef("prefetch_time", "PREFETCH_TIME", "03:30", kind="time", group="schedule"),
     FieldDef("timezone", "TZ", "Europe/Paris", kind="tz", group="schedule"),
     FieldDef("retry_count", "RETRY_COUNT", "6", kind="int", group="schedule"),
     FieldDef(

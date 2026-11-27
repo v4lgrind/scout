@@ -40,7 +40,7 @@ SETUP_SECTIONS: dict[str, tuple[str, ...]] = {
 }
 SETUP_REQUIRED = ("listenbrainz_user", "listenbrainz_token", "llm_base_url", "llm_model")
 ACCOUNT_KEY = "auth_username"
-SCHEDULE_KEYS = ("schedule_day", "schedule_time", "timezone")
+SCHEDULE_KEYS = ("schedule_day", "schedule_time", "prefetch_time", "timezone")
 LLM_PROBE_TIMEOUT = 15.0
 
 HttpFactory = Callable[[], httpx.Client]

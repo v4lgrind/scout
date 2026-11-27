@@ -1,4 +1,4 @@
-"""Command line: serve | run | eval."""
+"""Command line: serve | run | prefetch | eval."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import uvicorn
 
 from . import APP_NAME
 from .db import connect, migrate
-from .pipeline import RunResult, build_deps, fail_stale_runs, run_generation
+from .pipeline import RunResult, build_deps, fail_stale_runs, prefetch, run_generation
 from .scheduler import Runner, build_scheduler
 from .settings import Settings
 from .web.app import create_app
@@ -28,6 +28,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=8080)
     sub.add_parser("run", help="generate and publish the playlist now")
+    sub.add_parser("prefetch", help="refresh the MusicBrainz cache for your recent artists")
     ev = sub.add_parser("eval", help="generate without publishing and print quality rates")
     ev.add_argument("--model", help="LLM model to use instead of the configured one")
     ev.add_argument("--prompts", type=Path, help="prompt template directory to use")
@@ -90,6 +91,16 @@ def main(argv: list[str] | None = None) -> int:
             "not configured: set LISTENBRAINZ_USER, LISTENBRAINZ_TOKEN, LLM_BASE_URL and LLM_MODEL "
             "(environment or web setup) first"
         )
+
+    if args.command == "prefetch":
+        deps = build_deps(conn, settings)
+        try:
+            counts = prefetch(deps)
+        finally:
+            deps.close()
+        for key, value in counts.items():
+            print(f"{key}: {value}")
+        return 0
 
     is_eval = args.command == "eval"
     deps = build_deps(

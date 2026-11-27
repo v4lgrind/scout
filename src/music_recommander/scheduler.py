@@ -13,12 +13,13 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
 from . import notify
-from .pipeline import Deps, RunResult, create_run, run_generation
+from .pipeline import Deps, RunResult, create_run, prefetch, run_generation
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
 
 WEEKLY_JOB = "weekly"
+NIGHTLY_JOB = "nightly"
 # A late scheduler (sleeping host, slow start) still runs the job, once, within 6 hours.
 JOB_OPTIONS = {"misfire_grace_time": 6 * 3600, "coalesce": True}
 PLAYLIST_URL = "https://listenbrainz.org/playlist/"
@@ -123,6 +124,25 @@ class Runner:
             logger.exception("Post-run handling failed")
         return result
 
+    def prefetch(self) -> dict[str, int] | None:
+        """Warm the MusicBrainz cache; skipped while a run is in progress. Never raises."""
+        if not self.lock.acquire(blocking=False):
+            logger.warning("Nightly prefetch skipped: a run is in progress")
+            return None
+        try:
+            deps = self._deps_factory()
+            try:
+                counts = prefetch(deps)
+            finally:
+                self._close(deps)
+            logger.info("Nightly prefetch done: %s", counts)
+            return counts
+        except Exception:
+            logger.exception("Nightly prefetch crashed")
+            return None
+        finally:
+            self.lock.release()
+
     def _after_attempt(self, result: RunResult | None, error: str, attempt: int) -> None:
         settings = self._settings_loader()
         if result is not None and result.status == "success":
@@ -168,10 +188,20 @@ def _weekly_trigger(settings: Settings) -> CronTrigger:
     )
 
 
+def _nightly_trigger(settings: Settings) -> CronTrigger:
+    hour, minute = str(settings.get("prefetch_time")).split(":")
+    return CronTrigger(
+        hour=int(hour), minute=int(minute), timezone=ZoneInfo(str(settings.get("timezone")))
+    )
+
+
 def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone=ZoneInfo(str(settings.get("timezone"))))
     scheduler.add_job(
         runner.scheduled_attempt, _weekly_trigger(settings), id=WEEKLY_JOB, **JOB_OPTIONS
+    )
+    scheduler.add_job(
+        runner.prefetch, _nightly_trigger(settings), id=NIGHTLY_JOB, **JOB_OPTIONS
     )
     runner.attach(scheduler)
     return scheduler
@@ -179,3 +209,4 @@ def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
 
 def reschedule(scheduler: BackgroundScheduler, settings: Settings) -> None:
     scheduler.reschedule_job(WEEKLY_JOB, trigger=_weekly_trigger(settings))
+    scheduler.reschedule_job(NIGHTLY_JOB, trigger=_nightly_trigger(settings))

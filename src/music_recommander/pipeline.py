@@ -35,8 +35,9 @@ from .learning import (
 from .library import JellyfinLibrary, LibrarySource, in_explo
 from .listenbrainz import ListenBrainzClient, ListenBrainzUnavailable
 from .llm import LLMClient
+from .mbcache import MBCache
 from .models import Accepted, GenerationStats, LibTrack, Rejection
-from .musicbrainz import MusicBrainzClient
+from .musicbrainz import MusicBrainzClient, MusicBrainzUnavailable
 from .normalize import norm_name, norm_title
 from .prompting import Profile, Prompts, load_prompts
 from .publish import publish_playlist
@@ -73,6 +74,7 @@ class Deps:
     now: Callable[[], datetime]
     rng: random.Random
     http: httpx.Client | None = None
+    cache: MBCache | None = None
 
     def close(self) -> None:
         if self.http is not None:
@@ -112,11 +114,14 @@ def build_deps(
             str(settings.get("jellyfin_explo_path")),
         )
     api_key = settings.get("llm_api_key")
+    cache = MBCache(conn)
     return Deps(
         conn=conn,
         settings=settings,
         lb=ListenBrainzClient(http, str(settings.get("listenbrainz_token"))),
-        mb=MusicBrainzClient(http, f"{APP_NAME}/{__version__} ( {REPO_URL} )"),
+        mb=MusicBrainzClient(
+            http, f"{APP_NAME}/{__version__} ( {REPO_URL} )", cache=cache
+        ),
         llm=LLMClient(
             http,
             str(settings.get("llm_base_url")),
@@ -130,6 +135,7 @@ def build_deps(
         now=lambda: datetime.now(UTC),
         rng=random.Random(),
         http=http,
+        cache=cache,
     )
 
 
@@ -371,3 +377,40 @@ def _finish(deps: Deps, result: RunResult) -> None:
         ),
     )
     deps.conn.commit()
+
+
+PREFETCH_MAX_CONSECUTIVE_ERRORS = 5
+
+
+def prefetch(deps: Deps, recent_limit: int = RECENT_TOP) -> dict[str, int]:
+    """Warm the MusicBrainz cache for the queries the weekly run makes for known artists."""
+    counts = {"synced": 0, "artists": 0, "errors": 0, "purged": 0}
+    try:
+        try:
+            counts["synced"] = sync_history(
+                deps.conn, deps.lb, str(deps.settings.get("listenbrainz_user"))
+            )
+        except ListenBrainzUnavailable as exc:
+            logger.warning("%s: %s", LB_DOWN_WARNING, exc)
+        if deps.cache is not None:
+            counts["purged"] = deps.cache.purge_expired()
+        since = int(deps.now().timestamp()) - RECENT_DAYS * 86400
+        consecutive = 0
+        for artist in top_artists(deps.conn, since_ts=since, limit=recent_limit):
+            try:
+                deps.mb.search_artists(artist.name)
+                if artist.mbid:
+                    deps.mb.browse_recordings(artist.mbid)
+            except MusicBrainzUnavailable as exc:
+                counts["errors"] += 1
+                consecutive += 1
+                logger.warning("Prefetch failed for %s: %s", artist.name, exc)
+                if consecutive >= PREFETCH_MAX_CONSECUTIVE_ERRORS:
+                    logger.warning("Prefetch stopped: MusicBrainz keeps failing")
+                    break
+            else:
+                counts["artists"] += 1
+                consecutive = 0
+    except Exception:
+        logger.exception("Prefetch crashed")
+    return counts

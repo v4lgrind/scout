@@ -195,7 +195,7 @@ def test_reschedule_replaces_weekly_job(conn):
     reschedule(scheduler, make_settings(conn, SCHEDULE_DAY="fri", SCHEDULE_TIME="08:30", TZ="UTC"))
     fields = {f.name: str(f) for f in scheduler.get_job("weekly").trigger.fields}
     assert (fields["day_of_week"], fields["hour"], fields["minute"]) == ("fri", "8", "30")
-    assert len(scheduler.get_jobs()) == 1
+    assert {j.id for j in scheduler.get_jobs()} == {"weekly", "nightly"}
 
 
 def test_default_retry_adds_date_job(conn):
@@ -241,3 +241,57 @@ def test_jobs_tolerate_late_scheduler(conn):
         job = scheduler.get_job(job_id)
         assert job.misfire_grace_time == 6 * 3600
         assert job.coalesce is True
+
+
+def test_nightly_job_defaults(conn):
+    s = make_settings(conn)
+    scheduler = build_scheduler(Runner(lambda: None, lambda: s), s)
+    job = scheduler.get_job("nightly")
+    fields = {f.name: str(f) for f in job.trigger.fields}
+    assert (fields["hour"], fields["minute"]) == ("3", "30")
+    assert str(job.trigger.timezone) == "Europe/Paris"
+    assert job.misfire_grace_time == 6 * 3600 and job.coalesce is True
+
+
+def test_reschedule_updates_nightly_job(conn):
+    s = make_settings(conn)
+    scheduler = build_scheduler(Runner(lambda: None, lambda: s), s)
+    reschedule(scheduler, make_settings(conn, PREFETCH_TIME="01:05", TZ="UTC"))
+    job = scheduler.get_job("nightly")
+    fields = {f.name: str(f) for f in job.trigger.fields}
+    assert (fields["hour"], fields["minute"]) == ("1", "5")
+    assert str(job.trigger.timezone) == "UTC"
+
+
+def test_runner_prefetch_runs_and_closes(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    monkeypatch.setattr(sched, "prefetch", lambda deps: {"artists": 1})
+    assert h.runner.prefetch() == {"artists": 1}
+    assert h.closed == 1 and not h.runner.lock.locked()
+
+
+def test_runner_prefetch_skips_when_busy(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    monkeypatch.setattr(sched, "prefetch", lambda deps: pytest.fail("must not run"))
+    h.runner.lock.acquire()
+    assert h.runner.prefetch() is None
+    assert h.runner.lock.locked()  # still held by the other run
+    assert h.closed == 0
+
+
+def test_runner_prefetch_never_raises(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+
+    def boom(deps):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(sched, "prefetch", boom)
+    assert h.runner.prefetch() is None
+    assert h.closed == 1 and not h.runner.lock.locked()
+
+    def no_deps():
+        raise RuntimeError("no deps")
+
+    h.runner._deps_factory = no_deps
+    assert h.runner.prefetch() is None
+    assert not h.runner.lock.locked()

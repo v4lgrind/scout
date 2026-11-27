@@ -24,6 +24,7 @@ services:
       # - JELLYFIN_EXPLO_PATH=/music/explo/
       # - SCHEDULE_DAY=sun
       # - SCHEDULE_TIME=21:00
+      # - PREFETCH_TIME=03:30
       # - RETRY_COUNT=6
       # - RETRY_INTERVAL_MINUTES=60
       # - EXPLO_FETCH_DAY=mon

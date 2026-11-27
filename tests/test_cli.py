@@ -166,3 +166,13 @@ def test_cli_run_fails_stale_runs(env, monkeypatch, capsys):
     monkeypatch.setattr(cli, "build_deps", fake_build_deps({}))
     assert cli.main(["run"]) == 0
     assert _status(env / "app.db", stale) == ("failed", "interrupted (process restarted)")
+
+
+def test_cli_prefetch_prints_counts(env, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "build_deps", fake_build_deps({}))
+
+    assert cli.main(["prefetch"]) == 0
+
+    lines = dict(line.split(": ", 1) for line in capsys.readouterr().out.strip().splitlines())
+    assert list(lines) == ["synced", "artists", "errors", "purged"]
+    assert lines["synced"] == "200" and lines["errors"] == "0"

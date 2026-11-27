@@ -4,8 +4,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
+
+from .mbcache import MBCache
 
 # MusicBrainz often answers 503 "busy" for minutes at a time; a weekly batch can wait (~5 min max).
 _BACKOFF = (2, 4, 8, 16, 30, 30, 30, 60, 60, 60)
@@ -81,7 +84,9 @@ class MusicBrainzClient:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         base_url: str = "https://musicbrainz.org/ws/2",
+        cache: MBCache | None = None,
     ) -> None:
+        self._cache = cache
         self._http = http
         self._ua = user_agent
         self._min_interval = min_interval
@@ -100,6 +105,17 @@ class MusicBrainzClient:
             self._last_start = self._clock()
 
     def _request(self, path: str, params: dict[str, Any]) -> Any:
+        if self._cache is None:
+            return self._fetch(path, params)
+        key = path + "?" + urlencode(sorted(params.items()))
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        data = self._fetch(path, params)
+        self._cache.put(key, data)
+        return data
+
+    def _fetch(self, path: str, params: dict[str, Any]) -> Any:
         attempt = 0
         while True:
             self._wait_turn()

@@ -73,6 +73,7 @@ Settings can be set in the web UI or with environment variables. Environment var
 | `JELLYFIN_EXPLO_PATH` | `/music/explo/` | Library folder where Explo downloads land. |
 | `SCHEDULE_DAY` | `sun` | Weekday of the weekly run. |
 | `SCHEDULE_TIME` | `21:00` | Time of the weekly run (HH:MM). |
+| `PREFETCH_TIME` | `03:30` | Time of the nightly MusicBrainz cache refresh (HH:MM). |
 | `TZ` | `Europe/Paris` | Time zone for the schedule. |
 | `RETRY_COUNT` | `6` | Maximum retries after a failed run. |
 | `RETRY_INTERVAL_MINUTES` | `60` | Minutes between retries. |

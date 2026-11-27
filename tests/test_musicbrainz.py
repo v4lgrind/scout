@@ -183,3 +183,61 @@ def test_browse_recordings_defaults_score_100():
     assert rec.score == 100
     assert rec.artist_mbids == ()
     assert rec.release_titles == ()
+
+
+def _cached(conn):
+    from music_recommander.mbcache import MBCache
+
+    ft = FakeTime()
+    cache = MBCache(conn, now=lambda: 5000.0)
+    client = MusicBrainzClient(
+        httpx.Client(), "ua/1", clock=ft.clock, sleep=ft.sleep, cache=cache
+    )
+    return client, ft
+
+
+@respx.mock
+def test_cache_hit_skips_http_and_rate_limit(conn):
+    route = respx.get(f"{BASE}/artist").mock(return_value=httpx.Response(200, json=ARTIST))
+    client, ft = _cached(conn)
+
+    first = client.search_artists("Björk")
+    ft.sleeps.clear()
+    second = client.search_artists("Björk")
+
+    assert route.call_count == 1
+    assert second == first
+    assert ft.sleeps == []
+
+
+@respx.mock
+def test_cache_errors_not_cached(conn):
+    route = respx.get(f"{BASE}/artist").mock(return_value=httpx.Response(404, text="nope"))
+    client, _ = _cached(conn)
+    for _ in range(2):
+        with pytest.raises(MusicBrainzUnavailable):
+            client.search_artists("X")
+    assert route.call_count == 2
+    assert conn.execute("SELECT COUNT(*) FROM mb_cache").fetchone()[0] == 0
+
+
+@respx.mock
+def test_cache_busy_then_ok_stores_result(conn):
+    route = respx.get(f"{BASE}/artist").mock(
+        side_effect=[httpx.Response(503, json=BUSY), httpx.Response(200, json=ARTIST)]
+    )
+    client, _ = _cached(conn)
+    client.search_artists("Björk")
+    client.search_artists("Björk")
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_cache_keys_depend_on_params(conn):
+    route = respx.get(f"{BASE}/artist").mock(return_value=httpx.Response(200, json=ARTIST))
+    client, _ = _cached(conn)
+    client.search_artists("A")
+    client.search_artists("B")
+    client.search_artists("A", limit=5)
+    assert route.call_count == 3
+    assert conn.execute("SELECT COUNT(*) FROM mb_cache").fetchone()[0] == 3

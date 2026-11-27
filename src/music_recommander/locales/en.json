@@ -67,6 +67,7 @@
   "field.jellyfin_explo_path": "Explo folder path in Jellyfin",
   "field.schedule_day": "Generation day (mon to sun)",
   "field.schedule_time": "Generation time (HH:MM)",
+  "field.prefetch_time": "MusicBrainz cache refresh time (HH:MM)",
   "field.timezone": "Timezone (for example Europe/Paris)",
   "field.retry_count": "Retries after a failed run",
   "field.retry_interval_minutes": "Minutes between retries",

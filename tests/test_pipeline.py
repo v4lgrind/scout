@@ -312,3 +312,91 @@ def test_listenbrainz_up_writes_timeout_verdicts(conn):
     run_generation(make_deps(conn, lb=FakeLB(listens=LISTENS)), "eval")
 
     assert _verdict_98(conn) == "failure"
+
+
+def _prefetch_deps(conn, mb, lb=None):
+    deps = make_deps(conn, lb=lb)
+    deps.mb = mb
+    return deps
+
+
+def test_prefetch_warms_top_recent_artists(conn):
+    from music_recommander.pipeline import prefetch
+
+    mb = build_mb()
+    deps = _prefetch_deps(conn, mb)
+
+    counts = prefetch(deps, recent_limit=3)
+
+    assert counts == {"synced": len(LISTENS), "artists": 3, "errors": 0, "purged": 0}
+    assert [c[0] for c in mb.calls].count("search_artists") == 3
+    assert [c[0] for c in mb.calls].count("browse_recordings") == 3
+
+
+def test_prefetch_purges_expired_cache(conn):
+    from music_recommander.mbcache import MBCache
+    from music_recommander.pipeline import prefetch
+
+    conn.execute("INSERT INTO mb_cache VALUES ('old', 0, '{}')")
+    conn.commit()
+    deps = _prefetch_deps(conn, build_mb())
+    deps.cache = MBCache(conn)
+    assert prefetch(deps, recent_limit=1)["purged"] == 1
+    assert MBCache(conn).get("old") is None
+
+
+class _FlakyMB:
+    def __init__(self, fail_names):
+        self.fail = fail_names
+        self.names = []
+
+    def search_artists(self, name, limit=10):
+        from music_recommander.musicbrainz import MusicBrainzUnavailable
+
+        self.names.append(name)
+        if self.fail(name):
+            raise MusicBrainzUnavailable("busy")
+        return []
+
+    def browse_recordings(self, mbid, limit=100):
+        return []
+
+
+def test_prefetch_continues_after_error(conn):
+    from music_recommander.pipeline import prefetch
+
+    mb = _FlakyMB(lambda name: name == "Artist 1")
+    counts = prefetch(_prefetch_deps(conn, mb), recent_limit=5)
+    assert len(mb.names) == 5
+    assert (counts["artists"], counts["errors"]) == (4, 1)
+
+
+def test_prefetch_stops_after_five_consecutive_errors(conn):
+    from music_recommander.pipeline import prefetch
+
+    mb = _FlakyMB(lambda name: True)
+    counts = prefetch(_prefetch_deps(conn, mb), recent_limit=20)
+    assert len(mb.names) == 5
+    assert (counts["artists"], counts["errors"]) == (0, 5)
+
+
+def test_prefetch_nonconsecutive_errors_do_not_stop(conn):
+    from music_recommander.pipeline import prefetch
+
+    mb = _FlakyMB(lambda name: int(name.split()[1]) % 2 == 0)
+    counts = prefetch(_prefetch_deps(conn, mb), recent_limit=20)
+    assert len(mb.names) == 20
+    assert counts["errors"] == 10
+
+
+def test_prefetch_survives_listenbrainz_failure(conn):
+    from music_recommander.listenbrainz import ListenBrainzUnavailable
+    from music_recommander.pipeline import prefetch
+
+    sync_history(conn, FakeLB(listens=LISTENS), "me")  # local history exists; only the sync fails
+    mb = build_mb()
+    deps = _prefetch_deps(conn, mb, lb=FakeLB(listens_error=ListenBrainzUnavailable("down")))
+
+    counts = prefetch(deps, recent_limit=2)
+
+    assert counts["synced"] == 0 and counts["artists"] == 2
