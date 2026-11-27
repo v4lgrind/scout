@@ -7,7 +7,8 @@ from typing import Any
 
 import httpx
 
-_BACKOFF = (2, 4, 8, 16)
+# MusicBrainz often answers 503 "busy" for minutes at a time; a weekly batch can wait (~5 min max).
+_BACKOFF = (2, 4, 8, 16, 30, 30, 30, 60, 60, 60)
 _LUCENE_SPECIAL = re.compile(r'(&&|\|\||[+\-!(){}\[\]^"~*?:\\/])')
 
 

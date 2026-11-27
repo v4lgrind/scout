@@ -90,8 +90,8 @@ def test_persistent_503_raises():
     client, ft = make()
     with pytest.raises(MusicBrainzUnavailable):
         client.search_artists("x")
-    assert ft.sleeps == [2, 4, 8, 16]
-    assert route.call_count == 5
+    assert ft.sleeps == [2, 4, 8, 16, 30, 30, 30, 60, 60, 60]
+    assert route.call_count == 11
 
 
 @respx.mock
