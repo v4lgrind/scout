@@ -4,10 +4,10 @@ import re
 
 from fastapi.testclient import TestClient
 
-from music_recommander.db import kv_set
-from music_recommander.settings import Settings, save_settings
-from music_recommander.web import auth
-from music_recommander.web.app import create_app
+from scout.db import kv_set
+from scout.settings import Settings, save_settings
+from scout.web import auth
+from scout.web.app import create_app
 
 PASSWORD = "secret-pw"
 

@@ -1,4 +1,4 @@
-from music_recommander.normalize import norm_name, norm_title
+from scout.normalize import norm_name, norm_title
 
 
 def test_accents_and_case():

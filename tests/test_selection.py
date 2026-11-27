@@ -5,9 +5,9 @@ from collections import Counter
 import pytest
 
 from fakes import FakeLB, FakeLLM, FakeMB
-from music_recommander.history import KnownSets
-from music_recommander.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
-from music_recommander.models import (
+from scout.history import KnownSets
+from scout.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
+from scout.models import (
     Accepted,
     ArtistCount,
     Recommendation,
@@ -16,9 +16,9 @@ from music_recommander.models import (
     TitleHint,
     Track,
 )
-from music_recommander.musicbrainz import ArtistCandidate, MusicBrainzUnavailable, RecordingCandidate
-from music_recommander.prompting import Profile, load_prompts
-from music_recommander.selection import (
+from scout.musicbrainz import ArtistCandidate, MusicBrainzUnavailable, RecordingCandidate
+from scout.prompting import Profile, load_prompts
+from scout.selection import (
     Exclusions,
     InsufficientTracks,
     SelectionContext,

@@ -4,16 +4,16 @@ import random
 from datetime import UTC, datetime
 
 from fakes import FakeLB, FakeLLM, FakeMB
-from music_recommander.db import kv_get, kv_set
-from music_recommander.history import sync_history
-from music_recommander.library import JellyfinLibrary, LibraryUnavailable
-from music_recommander.listenbrainz import ListenBrainzUnavailable
-from music_recommander.llm import LLMError
-from music_recommander.models import LibTrack, Listen, Recommendation, TitleHint
-from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
-from music_recommander.pipeline import Deps, build_deps, create_run, fail_stale_runs, run_generation
-from music_recommander.prompting import load_prompts
-from music_recommander.settings import Settings
+from scout.db import kv_get, kv_set
+from scout.history import sync_history
+from scout.library import JellyfinLibrary, LibraryUnavailable
+from scout.listenbrainz import ListenBrainzUnavailable
+from scout.llm import LLMError
+from scout.models import LibTrack, Listen, Recommendation, TitleHint
+from scout.musicbrainz import ArtistCandidate, RecordingCandidate
+from scout.pipeline import Deps, build_deps, create_run, fail_stale_runs, run_generation
+from scout.prompting import load_prompts
+from scout.settings import Settings
 
 NOW = datetime(2026, 11, 29, 20, 0, tzinfo=UTC)  # Sunday 21:00 Europe/Paris
 NOW_TS = int(NOW.timestamp())
@@ -241,7 +241,7 @@ def test_build_deps(conn):
     assert deps.llm.model == "other"
     assert deps.prompts.version == "v1"
     assert deps.lb._http is deps.mb._http is deps.llm._http
-    assert deps.mb._ua == "music-recommander/0.1.0 ( https://github.com/CHANGE-ME/music-recommander )"
+    assert deps.mb._ua == "scout/0.1.0 ( https://github.com/v4lgrind/scout )"
 
     jellyfin = {"JELLYFIN_URL": "http://jf", "JELLYFIN_API_KEY": "k", "JELLYFIN_USER": "me"}
     deps = build_deps(conn, Settings.load(conn, ENV | jellyfin))
@@ -321,7 +321,7 @@ def _prefetch_deps(conn, mb, lb=None):
 
 
 def test_prefetch_warms_top_recent_artists(conn):
-    from music_recommander.pipeline import prefetch
+    from scout.pipeline import prefetch
 
     mb = build_mb()
     deps = _prefetch_deps(conn, mb)
@@ -334,8 +334,8 @@ def test_prefetch_warms_top_recent_artists(conn):
 
 
 def test_prefetch_purges_expired_cache(conn):
-    from music_recommander.mbcache import MBCache
-    from music_recommander.pipeline import prefetch
+    from scout.mbcache import MBCache
+    from scout.pipeline import prefetch
 
     conn.execute("INSERT INTO mb_cache VALUES ('old', 0, '{}')")
     conn.commit()
@@ -351,7 +351,7 @@ class _FlakyMB:
         self.names = []
 
     def search_artists(self, name, limit=10):
-        from music_recommander.musicbrainz import MusicBrainzUnavailable
+        from scout.musicbrainz import MusicBrainzUnavailable
 
         self.names.append(name)
         if self.fail(name):
@@ -363,7 +363,7 @@ class _FlakyMB:
 
 
 def test_prefetch_continues_after_error(conn):
-    from music_recommander.pipeline import prefetch
+    from scout.pipeline import prefetch
 
     mb = _FlakyMB(lambda name: name == "Artist 1")
     counts = prefetch(_prefetch_deps(conn, mb), recent_limit=5)
@@ -372,7 +372,7 @@ def test_prefetch_continues_after_error(conn):
 
 
 def test_prefetch_stops_after_five_consecutive_errors(conn):
-    from music_recommander.pipeline import prefetch
+    from scout.pipeline import prefetch
 
     mb = _FlakyMB(lambda name: True)
     counts = prefetch(_prefetch_deps(conn, mb), recent_limit=20)
@@ -381,7 +381,7 @@ def test_prefetch_stops_after_five_consecutive_errors(conn):
 
 
 def test_prefetch_nonconsecutive_errors_do_not_stop(conn):
-    from music_recommander.pipeline import prefetch
+    from scout.pipeline import prefetch
 
     mb = _FlakyMB(lambda name: int(name.split()[1]) % 2 == 0)
     counts = prefetch(_prefetch_deps(conn, mb), recent_limit=20)
@@ -390,8 +390,8 @@ def test_prefetch_nonconsecutive_errors_do_not_stop(conn):
 
 
 def test_prefetch_survives_listenbrainz_failure(conn):
-    from music_recommander.listenbrainz import ListenBrainzUnavailable
-    from music_recommander.pipeline import prefetch
+    from scout.listenbrainz import ListenBrainzUnavailable
+    from scout.pipeline import prefetch
 
     sync_history(conn, FakeLB(listens=LISTENS), "me")  # local history exists; only the sync fails
     mb = build_mb()
@@ -403,7 +403,7 @@ def test_prefetch_survives_listenbrainz_failure(conn):
 
 
 def test_musicbrainz_outage_keeps_partial_stats(conn):
-    from music_recommander.musicbrainz import MusicBrainzUnavailable
+    from scout.musicbrainz import MusicBrainzUnavailable
 
     class DownMB:
         def __getattr__(self, name):
@@ -423,7 +423,7 @@ def test_musicbrainz_outage_keeps_partial_stats(conn):
 
 
 def test_excluded_names_keep_recent_suggestions_first_and_dedupe():
-    from music_recommander.pipeline import MAX_EXCLUDED, _excluded_names
+    from scout.pipeline import MAX_EXCLUDED, _excluded_names
 
     known = [f"Artist {i}" for i in range(MAX_EXCLUDED + 50)]
     names = _excluded_names(known, {"Suggested B", "suggested  a", "Artist 3"})

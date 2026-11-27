@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from music_recommander.models import Recommendation, RecommendationList
+from scout.models import Recommendation, RecommendationList
 
 
 class LLMError(Exception):

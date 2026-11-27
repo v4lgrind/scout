@@ -1,8 +1,8 @@
 import apprise
 
-from music_recommander import notify
-from music_recommander.db import connect, migrate
-from music_recommander.settings import Settings
+from scout import notify
+from scout.db import connect, migrate
+from scout.settings import Settings
 
 ENV = {"LISTENBRAINZ_USER": "me", "LISTENBRAINZ_TOKEN": "tok", "LLM_MODEL": "model"}
 

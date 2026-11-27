@@ -2,7 +2,7 @@ import httpx
 import pytest
 import respx
 
-from music_recommander.musicbrainz import (
+from scout.musicbrainz import (
     MusicBrainzClient,
     MusicBrainzUnavailable,
     lucene_escape,
@@ -186,7 +186,7 @@ def test_browse_recordings_defaults_score_100():
 
 
 def _cached(conn):
-    from music_recommander.mbcache import MBCache
+    from scout.mbcache import MBCache
 
     ft = FakeTime()
     cache = MBCache(conn, now=lambda: 5000.0)

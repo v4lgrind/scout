@@ -1,4 +1,4 @@
-from music_recommander.settings import FIELD_BY_KEY, Settings, save_settings
+from scout.settings import FIELD_BY_KEY, Settings, save_settings
 
 
 def test_default_db_env_precedence(conn):

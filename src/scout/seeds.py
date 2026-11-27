@@ -2,8 +2,8 @@
 
 import random
 
-from music_recommander.models import ArtistCount
-from music_recommander.normalize import norm_name
+from scout.models import ArtistCount
+from scout.normalize import norm_name
 
 _Candidate = tuple[str, int]
 

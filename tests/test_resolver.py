@@ -1,8 +1,8 @@
 from fakes import FakeLB, FakeMB
-from music_recommander.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
-from music_recommander.models import ResolvedArtist, TitleHint, Track
-from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
-from music_recommander.resolver import lookup_tracks, popular_track, resolve_artist, resolve_title
+from scout.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
+from scout.models import ResolvedArtist, TitleHint, Track
+from scout.musicbrainz import ArtistCandidate, RecordingCandidate
+from scout.resolver import lookup_tracks, popular_track, resolve_artist, resolve_title
 
 ART = ResolvedArtist("a1", "Radiohead")
 
@@ -203,6 +203,6 @@ def test_lookup_tracks_rejects_blank_artist():
 
 
 def test_parse_match_ignores_non_list_artist_mbids():
-    from music_recommander.listenbrainz import _parse_match
+    from scout.listenbrainz import _parse_match
 
     assert _parse_match({"recording_mbid": "r", "artist_mbids": "abc", "recording_name": "S"}) is None

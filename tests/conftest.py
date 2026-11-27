@@ -1,6 +1,6 @@
 import pytest
 
-from music_recommander.db import connect, migrate
+from scout.db import connect, migrate
 
 
 @pytest.fixture

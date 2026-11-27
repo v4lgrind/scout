@@ -2,13 +2,13 @@ import httpx
 import pytest
 import respx
 
-from music_recommander.library import (
+from scout.library import (
     JellyfinLibrary,
     LibraryUnavailable,
     in_explo,
     track_matches,
 )
-from music_recommander.models import LibTrack
+from scout.models import LibTrack
 
 URL = "http://jf:8096"
 

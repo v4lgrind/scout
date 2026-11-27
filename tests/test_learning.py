@@ -1,4 +1,4 @@
-from music_recommander.learning import (
+from scout.learning import (
     VERDICT_WINDOW,
     evaluate_verdicts,
     load_exclusions,
@@ -7,8 +7,8 @@ from music_recommander.learning import (
     success_artists,
     update_observations,
 )
-from music_recommander.models import LibTrack
-from music_recommander.normalize import norm_name
+from scout.models import LibTrack
+from scout.normalize import norm_name
 
 DAY = 86400
 NOW = 1_000_000_000

@@ -2,10 +2,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from fakes import FakeLB
-from music_recommander.db import kv_get, kv_set
-from music_recommander.models import Accepted, Recommendation, Track
-from music_recommander.publish import last_explo_fetch, publish_playlist
-from music_recommander.settings import Settings
+from scout.db import kv_get, kv_set
+from scout.models import Accepted, Recommendation, Track
+from scout.publish import last_explo_fetch, publish_playlist
+from scout.settings import Settings
 
 PARIS = ZoneInfo("Europe/Paris")
 SUNDAY_21 = datetime(2026, 11, 29, 21, 0, tzinfo=PARIS)

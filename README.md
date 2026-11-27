@@ -1,4 +1,4 @@
-# music-recommander
+# Scout
 
 A self-hosted service that gives you a fresh weekly discovery playlist without relying on ListenBrainz's recommendation engine. It reads your listening history from ListenBrainz, asks a local LLM for discoveries, checks that every suggestion exists on MusicBrainz, and publishes a public ListenBrainz playlist that [Explo](https://github.com/LumePart/Explo) can import into Jellyfin.
 
@@ -32,7 +32,7 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). If a step fails, i
 
 ## Install
 
-Copy `docker-compose.example.yml` to `docker-compose.yml`, replace `CHANGE-ME` in the image name with the GitHub owner of the published image, then:
+Copy `docker-compose.example.yml` to `docker-compose.yml`, then:
 
 ```sh
 docker compose up -d
@@ -92,8 +92,8 @@ Settings can be set in the web UI or with environment variables. Environment var
 Use roughly a 14B model on a GPU with at least 12 GB of memory. Compare candidates on your own history with the eval command, which generates a playlist without publishing it and prints quality rates (valid rate, rejections, fallbacks):
 
 ```sh
-music-recommander eval --model <name>
-docker compose exec music-recommander music-recommander eval --model <name>
+scout eval --model <name>
+docker compose exec scout scout eval --model <name>
 ```
 
 `--prompts DIR` evaluates a modified prompt template directory.
@@ -108,7 +108,7 @@ docker compose exec music-recommander music-recommander eval --model <name>
 ## Privacy
 
 - The public playlist contains only tracks, the title and the description. LLM reasons and statistics stay local.
-- The MusicBrainz User-Agent is `music-recommander/<version> ( <repo url> )` and contains no personal data.
+- The MusicBrainz User-Agent is `scout/<version> ( <repo url> )` and contains no personal data.
 - Your listening history is sent only to your own LLM server.
 
 ## Development

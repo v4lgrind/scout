@@ -1,8 +1,8 @@
 import random
 
-from music_recommander.models import ArtistCount
-from music_recommander.normalize import norm_name
-from music_recommander.seeds import pick_known_artists, pick_seeds
+from scout.models import ArtistCount
+from scout.normalize import norm_name
+from scout.seeds import pick_known_artists, pick_seeds
 
 
 def _artists(prefix: str, n: int) -> list[ArtistCount]:

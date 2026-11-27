@@ -20,7 +20,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    schema = files("music_recommander").joinpath("schema.sql").read_text(encoding="utf-8")
+    schema = files("scout").joinpath("schema.sql").read_text(encoding="utf-8")
     conn.executescript(schema)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version < 1:

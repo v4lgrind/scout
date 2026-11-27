@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from music_recommander.listenbrainz import (
+from scout.listenbrainz import (
     ListenBrainzClient,
     ListenBrainzError,
     ListenBrainzUnavailable,

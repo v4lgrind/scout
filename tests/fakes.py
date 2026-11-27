@@ -1,8 +1,8 @@
 from collections.abc import Callable
 
-from music_recommander.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
-from music_recommander.models import Listen, Recommendation
-from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
+from scout.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
+from scout.models import Listen, Recommendation
+from scout.musicbrainz import ArtistCandidate, RecordingCandidate
 
 
 class FakeMB:

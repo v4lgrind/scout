@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from music_recommander.models import Listen
+from scout.models import Listen
 
 _JSPF_EXT = "https://musicbrainz.org/doc/jspf#playlist"
 _RECORDING_URL = "https://musicbrainz.org/recording/"

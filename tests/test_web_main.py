@@ -5,11 +5,11 @@ from typing import get_args
 
 import pytest
 
-from music_recommander.db import kv_set
-from music_recommander.i18n import t
-from music_recommander.models import RejectReason
-from music_recommander.settings import Settings, save_settings
-from music_recommander.web import queries
+from scout.db import kv_set
+from scout.i18n import t
+from scout.models import RejectReason
+from scout.settings import Settings, save_settings
+from scout.web import queries
 from web_helpers import client_for, configure, csrf, logged_in_client, login
 
 
@@ -201,7 +201,7 @@ def test_empty_state_explains_first_run_and_explo(conn):
 
 
 def test_dynamic_locale_keys_exist():
-    from music_recommander.web.routes_main import STAGES
+    from scout.web.routes_main import STAGES
 
     keys = [f"stage.{s}" for s in STAGES]
     keys += [f"stage.state.{s}" for s in ("done", "current", "failed", "pending")]

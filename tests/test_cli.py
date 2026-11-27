@@ -2,9 +2,9 @@ import pytest
 
 import test_pipeline
 from fakes import FakeLB
-from music_recommander import cli
-from music_recommander.db import connect, migrate
-from music_recommander.pipeline import create_run
+from scout import cli
+from scout.db import connect, migrate
+from scout.pipeline import create_run
 
 
 @pytest.fixture

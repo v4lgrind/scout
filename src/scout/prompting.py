@@ -4,7 +4,7 @@ from pathlib import Path
 
 from jinja2 import Environment, StrictUndefined, Template
 
-from music_recommander.models import ArtistCount, Category, Rejection, RejectReason
+from scout.models import ArtistCount, Category, Rejection, RejectReason
 
 REASON_TEXT: dict[RejectReason, str] = {
     "artist_not_found": "artist not found in MusicBrainz",
@@ -38,7 +38,7 @@ class Profile:
 
 
 def load_prompts(prompt_dir: Path | None = None) -> Prompts:
-    base = prompt_dir if prompt_dir is not None else Path(str(resources.files("music_recommander") / "prompts" / "v1"))
+    base = prompt_dir if prompt_dir is not None else Path(str(resources.files("scout") / "prompts" / "v1"))
     env = Environment(undefined=StrictUndefined, autoescape=False, trim_blocks=True, lstrip_blocks=True)
 
     def tpl(name: str) -> Template:

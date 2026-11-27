@@ -1,4 +1,4 @@
-from music_recommander.db import connect, kv_get, kv_set, migrate
+from scout.db import connect, kv_get, kv_set, migrate
 
 
 def test_migrate_is_idempotent(conn):

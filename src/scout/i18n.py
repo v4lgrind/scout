@@ -11,7 +11,7 @@ LOCALE = "en"
 
 @cache
 def _strings() -> dict[str, str]:
-    text = files("music_recommander").joinpath(f"locales/{LOCALE}.json").read_text(encoding="utf-8")
+    text = files("scout").joinpath(f"locales/{LOCALE}.json").read_text(encoding="utf-8")
     return json.loads(text)
 
 

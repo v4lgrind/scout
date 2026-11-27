@@ -1,4 +1,4 @@
-from music_recommander.history import (
+from scout.history import (
     KnownSets,
     artist_listen_count,
     known_artists,
@@ -9,7 +9,7 @@ from music_recommander.history import (
     sync_history,
     top_artists,
 )
-from music_recommander.models import ArtistCount, Listen
+from scout.models import ArtistCount, Listen
 
 
 def L(ts, artist="A", track="T", mbid=None, rec=None):
@@ -111,7 +111,7 @@ class FlakyLB(PagedLB):
 
 
 def test_interrupted_first_sync_resumes_backfill(conn):
-    from music_recommander.db import kv_get
+    from scout.db import kv_get
 
     listens = [L(i, track=f"t{i}") for i in (100, 90, 80, 70, 60, 50, 40)]
     try:
@@ -126,7 +126,7 @@ def test_interrupted_first_sync_resumes_backfill(conn):
 
 
 def test_backfill_flag_set_after_full_first_sync(conn):
-    from music_recommander.db import kv_get
+    from scout.db import kv_get
 
     listens = [L(i, track=f"t{i}") for i in (100, 90, 80, 70)]
     assert sync_history(conn, PagedLB(listens), "u") == 4

@@ -1,4 +1,4 @@
-from music_recommander.mbcache import MBCache
+from scout.mbcache import MBCache
 
 
 class Clock:

@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from music_recommander.llm import LLMClient, LLMError
+from scout.llm import LLMClient, LLMError
 
 BASE = "http://llm.test/v1"
 GOOD = {

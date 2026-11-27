@@ -9,7 +9,7 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from .. import APP_NAME
+from .. import DISPLAY_NAME
 from ..db import kv_get
 from ..i18n import t
 from ..settings import Settings
@@ -22,7 +22,7 @@ templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
 templates.env.globals["t"] = t
-templates.env.globals["app_name"] = APP_NAME
+templates.env.globals["app_name"] = DISPLAY_NAME
 
 
 def load_settings(request: Request) -> Settings:

@@ -1,5 +1,5 @@
-from music_recommander.models import ArtistCount, Recommendation, Rejection, TitleHint
-from music_recommander.prompting import (
+from scout.models import ArtistCount, Recommendation, Rejection, TitleHint
+from scout.prompting import (
     REASON_TEXT,
     Profile,
     load_prompts,

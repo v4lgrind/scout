@@ -2,8 +2,8 @@ from typing import Any, Protocol
 
 import httpx
 
-from music_recommander.models import LibTrack
-from music_recommander.normalize import norm_name, norm_title
+from scout.models import LibTrack
+from scout.normalize import norm_name, norm_title
 
 _PAGE_SIZE = 1000
 _MBID_KEY = "MusicBrainzRecording"

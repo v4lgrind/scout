@@ -6,12 +6,12 @@ import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 
 import test_pipeline
-from music_recommander import scheduler as sched
-from music_recommander.db import connect, migrate
-from music_recommander.models import GenerationStats
-from music_recommander.pipeline import RunResult
-from music_recommander.scheduler import Runner, build_scheduler, reschedule
-from music_recommander.settings import Settings
+from scout import scheduler as sched
+from scout.db import connect, migrate
+from scout.models import GenerationStats
+from scout.pipeline import RunResult
+from scout.scheduler import Runner, build_scheduler, reschedule
+from scout.settings import Settings
 
 NOW = datetime(2026, 11, 29, 21, 0, tzinfo=ZoneInfo("Europe/Paris"))
 
