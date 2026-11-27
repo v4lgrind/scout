@@ -6,7 +6,7 @@ import pytest
 
 from fakes import FakeLB, FakeLLM, FakeMB
 from music_recommander.history import KnownSets
-from music_recommander.listenbrainz import PopularRecording
+from music_recommander.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
 from music_recommander.models import (
     Accepted,
     ArtistCount,
@@ -14,6 +14,7 @@ from music_recommander.models import (
     Rejection,
     ResolvedArtist,
     TitleHint,
+    Track,
 )
 from music_recommander.musicbrainz import ArtistCandidate, MusicBrainzUnavailable, RecordingCandidate
 from music_recommander.prompting import Profile, load_prompts
@@ -42,9 +43,9 @@ def build_mb() -> FakeMB:
     return FakeMB(artists=artists, recordings=recordings)
 
 
-def build_lb() -> FakeLB:
+def build_lb(**kwargs) -> FakeLB:
     mbids = [f"n{i}" for i in range(300)] + [a.mbid for a in KNOWN]
-    return FakeLB(popular={m: [PopularRecording(f"{m}:Hit", "Hit", 10)] for m in mbids})
+    return FakeLB(popular={m: [PopularRecording(f"{m}:Hit", "Hit", 10)] for m in mbids}, **kwargs)
 
 
 def rec(artist, seed="Seed 0", titles=("Song",), confidence="medium"):
@@ -349,3 +350,99 @@ def test_persistent_musicbrainz_outage_aborts_with_partial_stats():
     stats = info.value.selection_stats
     assert stats.mb_unavailable == 3
     assert stats.proposals > 0 and stats.llm_calls > 0
+
+
+def lb_match(mbid, credit, title):
+    return LookupMatch((mbid,), credit, f"lb:{mbid}:{title}", title)
+
+
+def lookup_calls(lb):
+    return [c for c in lb.calls if c[0] == "lookup_recordings"]
+
+
+def mb_calls_for(mb, *keys):
+    return [c for c in mb.calls if set(c[1:]) & set(keys)]
+
+
+def test_lookup_match_skips_musicbrainz():
+    lb = build_lb(lookup={("New 0", "Song"): lb_match("n0", "New 0", "Song")})
+    ctx = make_ctx(lb=lb)
+    result = select(ctx)
+    assert len(result.tracks) == 50
+    [track] = [t for t in result.tracks if t.track.artist_mbid == "n0"]
+    assert track.source == "llm" and track.track.recording_mbid == "lb:n0:Song"
+    assert mb_calls_for(ctx.mb, "New 0", "n0") == []
+    assert ("search_artists", "New 1") in ctx.mb.calls  # a miss goes through MusicBrainz
+    assert result.stats.lb_matched == 1
+    # one lookup per validated batch: the initial new and known proposals
+    first = lookup_calls(lb)[0][1]
+    assert len(lookup_calls(lb)) == 2 and ("New 0", "Song") in first
+
+
+def test_lookup_requests_every_non_blank_hint():
+    lb = build_lb()
+    llm = FakeLLM(script(new=lambda seed, n: rec(f"New {n}", seed, ("A", " ") if n == 0 else ("B", "C"))))
+    select(make_ctx(lb=lb, llm=llm))
+    first = lookup_calls(lb)[0][1]
+    assert first[0] == ("New 0", "A")
+    assert first[1:3] == [("New 1", "B"), ("New 1", "C")]
+    assert len(first) == 1 + 2 * 50
+
+
+def test_lookup_second_hint_used_when_first_misses():
+    lb = build_lb(lookup={("New 3", "Second"): lb_match("n3", "New 3", "Second")})
+    ctx = make_ctx(lb=lb, llm=FakeLLM(script(new=lambda seed, n: rec(f"New {n}", seed, ("First", "Second")))))
+    result = select(ctx)
+    [track] = [t for t in result.tracks if t.track.artist_mbid == "n3"]
+    assert track.track.title == "Second" and mb_calls_for(ctx.mb, "New 3", "n3") == []
+
+
+def test_lookup_matched_known_artist_still_rejected():
+    ctx = make_ctx()
+    r = validate(ctx, rec("Fab Four"), "new", set(), prematched=Track("k0", "Known 0", "x", "Song"))
+    assert isinstance(r, Rejection) and r.reason == "known_artist"
+    assert ctx.mb.calls == []
+
+    lb = build_lb(lookup={("Fab Four", "Song"): lb_match("k1", "Fab Four", "Song")})
+    new = lambda seed, n: rec("Fab Four", seed) if n == 0 else valid_new(seed, n)
+    ctx = make_ctx(lb=lb, llm=FakeLLM(script(new=new)))
+    result = select(ctx)
+    assert [r.rec.artist for _, r in result.rejections if r.reason == "known_artist"] == ["Fab Four"]
+    assert mb_calls_for(ctx.mb, "Fab Four") == []
+
+
+def test_lookup_matched_track_checks_artist_rules_and_history():
+    ctx = make_ctx(exclusions=Exclusions({"n7"}, set(), set()))
+    pre = Track("n7", "New 7", "n7:x", "Song")
+    r = validate(ctx, rec("New 7"), "new", set(), prematched=pre)
+    assert isinstance(r, Rejection) and r.reason == "recently_suggested"
+    r = validate(ctx, rec("New 8"), "new", {"n8"}, prematched=Track("n8", "New 8", "n8:x", "Song"))
+    assert isinstance(r, Rejection) and r.reason == "duplicate"
+    r = validate(ctx, rec("New 9"), "known", set(), prematched=Track("n9", "New 9", "n9:x", "Song"))
+    assert isinstance(r, Rejection) and r.reason == "not_requested"
+    old = Track("k0", "Known 0", "k0:x", "Old Song")
+    r = validate(ctx, rec("Known 0", "Known 0", ("Old Song",)), "known", set(), prematched=old)
+    assert isinstance(r, Rejection) and r.reason == "already_played"
+    assert r.artist == ResolvedArtist("k0", "Known 0")
+    assert ctx.mb.calls == []
+
+
+def test_lookup_error_disables_lookup_for_the_run():
+    lb = build_lb(lookup_error=ListenBrainzError("401 unauthorized"))
+    invented = lambda seed, n: rec(f"New {n}", seed, ("Fake",)) if n < 15 else valid_new(seed, n)
+    ctx = make_ctx(lb=lb, llm=FakeLLM(script(new=invented, replace=valid_new)))
+    result = select(ctx)
+    assert len(result.tracks) == 50
+    assert result.stats.rounds == 1
+    assert len(lookup_calls(lb)) == 1
+    assert result.stats.lb_matched == 0
+
+
+def test_lb_matched_counts_every_lookup_resolved_proposal():
+    lookup = {(f"New {i}", "Song"): lb_match(f"n{i}", f"New {i}", "Song") for i in range(51)}
+    lookup |= {(f"Known {i}", "Song"): lb_match(f"k{i}", f"Known {i}", "Song") for i in range(13)}
+    ctx = make_ctx(lb=build_lb(lookup=lookup))
+    result = select(ctx)
+    assert result.stats.lb_matched == 64
+    assert ctx.mb.calls == []
+    assert len(result.tracks) == 50

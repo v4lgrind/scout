@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,10 @@ _JSPF_EXT = "https://musicbrainz.org/doc/jspf#playlist"
 _RECORDING_URL = "https://musicbrainz.org/recording/"
 _BACKOFF = (2, 4, 8)
 _MAX_RATE_SLEEP = 60
+MAX_LOOKUPS_PER_POST = 50
+_LOOKUP_KEYS = ("recordings", "payload", "results", "data")
+
+logger = logging.getLogger(__name__)
 
 
 class ListenBrainzError(Exception):
@@ -26,6 +31,43 @@ class PopularRecording:
     recording_mbid: str
     title: str
     listen_count: int
+
+
+@dataclass(frozen=True)
+class LookupMatch:
+    artist_mbids: tuple[str, ...]
+    artist_credit_name: str
+    recording_mbid: str
+    recording_name: str
+
+
+def _lookup_entries(data: Any) -> list[Any]:
+    """The lookup answer is a list; also accept one wrapped in a dict, just in case."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in _LOOKUP_KEYS:
+            if isinstance(data.get(key), list):
+                return data[key]
+        for value in data.values():
+            if isinstance(value, list):
+                return value
+    return []
+
+
+def _parse_match(raw: Any) -> LookupMatch | None:
+    if not isinstance(raw, dict):
+        return None
+    recording = raw.get("recording_mbid")
+    mbids = tuple(m for m in raw.get("artist_mbids") or () if isinstance(m, str) and m)
+    if not isinstance(recording, str) or not recording or not mbids:
+        return None
+    return LookupMatch(
+        artist_mbids=mbids,
+        artist_credit_name=str(raw.get("artist_credit_name") or ""),
+        recording_mbid=recording,
+        recording_name=str(raw.get("recording_name") or ""),
+    )
 
 
 def _tracks(recording_mbids: list[str]) -> list[dict[str, str]]:
@@ -145,6 +187,24 @@ class ListenBrainzClient:
             )
             for r in data
         ]
+
+    def lookup_recordings(self, items: list[tuple[str, str]]) -> list[LookupMatch | None]:
+        """Map (artist, title) pairs to MBIDs, same order as `items`; None where nothing matched.
+
+        The lookup is fuzzy: callers must check the returned names themselves.
+        """
+        self._auth()
+        out: list[LookupMatch | None] = []
+        for start in range(0, len(items), MAX_LOOKUPS_PER_POST):
+            chunk = items[start : start + MAX_LOOKUPS_PER_POST]
+            body = {"recordings": [{"artist_name": a, "recording_name": t} for a, t in chunk]}
+            entries = _lookup_entries(self._json("POST", "/1/metadata/lookup/", json=body, auth=True))
+            if len(entries) != len(chunk):
+                logger.warning(
+                    "ListenBrainz lookup returned %d entries for %d items", len(entries), len(chunk)
+                )
+            out += [_parse_match(entries[i]) if i < len(entries) else None for i in range(len(chunk))]
+        return out
 
     def validate_token(self) -> str | None:
         data = self._json("GET", "/1/validate-token", auth=True)

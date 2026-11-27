@@ -15,11 +15,12 @@ from .models import (
     Recommendation,
     Rejection,
     ResolvedArtist,
+    Track,
 )
 from .musicbrainz import MusicBrainzUnavailable
 from .normalize import norm_name, norm_title
 from .prompting import Profile, Prompts, render_known, render_new, render_replacement
-from .resolver import popular_track, resolve_artist, resolve_title
+from .resolver import lookup_tracks, popular_track, resolve_artist, resolve_title
 
 QUOTA_NEW = 40
 QUOTA_KNOWN = 10
@@ -108,9 +109,17 @@ def _is_requested(ctx: SelectionContext, artist: ResolvedArtist) -> bool:
 
 
 def validate(
-    ctx: SelectionContext, rec: Recommendation, category: Category, accepted_mbids: set[str]
+    ctx: SelectionContext,
+    rec: Recommendation,
+    category: Category,
+    accepted_mbids: set[str],
+    prematched: Track | None = None,
 ) -> Accepted | Rejection:
-    artist = resolve_artist(ctx.mb, rec.artist, rec.country, rec.active_decade)
+    """Check one proposal. `prematched` (from the ListenBrainz lookup) replaces the MusicBrainz search."""
+    if prematched is not None:
+        artist: ResolvedArtist | None = ResolvedArtist(prematched.artist_mbid, prematched.artist_name)
+    else:
+        artist = resolve_artist(ctx.mb, rec.artist, rec.country, rec.active_decade)
     if artist is None:
         return Rejection(category, rec, "artist_not_found")
     if category == "new":
@@ -124,13 +133,15 @@ def validate(
         return Rejection(category, rec, "duplicate")
 
     avoid_mbids, avoid_titles = _never_played(ctx, artist) if category == "known" else (set(), set())
-    titles = [h for h in rec.titles if h.title.strip()]
-    if not titles:
-        track = popular_track(ctx.lb, ctx.mb, artist, avoid_mbids, avoid_titles)
-        if track is None:
-            return Rejection(category, rec, "title_not_found", artist=artist)
-        return Accepted(category, rec, track, "fallback")
-    track = resolve_title(ctx.mb, artist, titles)
+    track = prematched
+    if track is None:
+        titles = [h for h in rec.titles if h.title.strip()]
+        if not titles:
+            track = popular_track(ctx.lb, ctx.mb, artist, avoid_mbids, avoid_titles)
+            if track is None:
+                return Rejection(category, rec, "title_not_found", artist=artist)
+            return Accepted(category, rec, track, "fallback")
+        track = resolve_title(ctx.mb, artist, titles)
     if track is None:
         return Rejection(category, rec, "title_not_found", artist=artist)
     title = norm_title(track.title)
@@ -148,6 +159,7 @@ class _Selection:
         self.accepted_mbids: set[str] = set()
         self.rejections: list[tuple[int, Rejection]] = []
         self.mb_streak = 0
+        self.lookup_enabled = True
 
     def under_quota(self, category: Category) -> bool:
         return len(self.accepted[category]) < _QUOTA[category]
@@ -180,10 +192,35 @@ class _Selection:
         self.mb_streak = 0
         return result
 
+    def disable_lookup(self, exc: Exception) -> None:
+        self.lookup_enabled = False
+
+    def prematch(self, recs: list[Recommendation]) -> list[Track | None]:
+        """Resolve every title hint of the batch in one ListenBrainz lookup (first matching hint wins)."""
+        found: list[Track | None] = [None] * len(recs)
+        if not self.lookup_enabled:
+            return found
+        owners: list[int] = []
+        requests: list[tuple[str, str]] = []
+        for i, rec in enumerate(recs):
+            for hint in rec.titles:
+                if hint.title.strip():
+                    owners.append(i)
+                    requests.append((rec.artist, hint.title))
+        for i, track in zip(owners, lookup_tracks(self.ctx.lb, requests, self.disable_lookup)):
+            if found[i] is None:
+                found[i] = track
+        return found
+
     def check(self, rnd: int, category: Category, recs: list[Recommendation]) -> list[Rejection]:
         rejected = []
-        for rec in _by_confidence(recs):
-            result = self.guarded(lambda rec=rec: validate(self.ctx, rec, category, self.accepted_mbids))
+        ordered = _by_confidence(recs)
+        for rec, pre in zip(ordered, self.prematch(ordered)):
+            if pre is not None:
+                self.stats.lb_matched += 1
+            result = self.guarded(
+                lambda rec=rec, pre=pre: validate(self.ctx, rec, category, self.accepted_mbids, pre)
+            )
             if result is None:
                 continue
             if isinstance(result, Accepted):

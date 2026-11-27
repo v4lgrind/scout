@@ -1,8 +1,8 @@
 from fakes import FakeLB, FakeMB
-from music_recommander.listenbrainz import PopularRecording
-from music_recommander.models import ResolvedArtist, TitleHint
+from music_recommander.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
+from music_recommander.models import ResolvedArtist, TitleHint, Track
 from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
-from music_recommander.resolver import popular_track, resolve_artist, resolve_title
+from music_recommander.resolver import lookup_tracks, popular_track, resolve_artist, resolve_title
 
 ART = ResolvedArtist("a1", "Radiohead")
 
@@ -147,3 +147,41 @@ def test_cjk_name_resolves_only_exact():
 def test_blank_name_never_resolves():
     mb = FakeMB(artists={" ": [artist("x", "", 100)]})
     assert resolve_artist(mb, " ", "", "") is None
+
+
+def match(credit, title, mbids=("a1", "a2"), recording="r1"):
+    return LookupMatch(tuple(mbids), credit, recording, title)
+
+
+def test_lookup_tracks_accepts_exact_names():
+    lb = FakeLB(lookup={("radiohead", "Creep"): match("Radiohead", "Creep (Remastered)")})
+    assert lookup_tracks(lb, [("radiohead", "Creep")]) == [Track("a1", "Radiohead", "r1", "Creep (Remastered)")]
+
+
+def test_lookup_tracks_rejects_fuzzy_title_and_other_artist():
+    lb = FakeLB(
+        lookup={
+            ("Radiohead", "Creep"): match("Radiohead", "Creeping Death"),
+            ("Radiohead", "Karma Police"): match("Radiohead Tribute Band", "Karma Police"),
+        }
+    )
+    requests = [("Radiohead", "Creep"), ("Radiohead", "Karma Police"), ("Radiohead", "Nothing")]
+    assert lookup_tracks(lb, requests) == [None, None, None]
+    assert lb.calls == [("lookup_recordings", requests)]
+
+
+def test_lookup_tracks_accepts_featuring_credit():
+    lb = FakeLB(lookup={("Daft Punk", "Get Lucky"): match("Daft Punk feat. Pharrell Williams", "Get Lucky")})
+    (track,) = lookup_tracks(lb, [("Daft Punk", "Get Lucky")])
+    assert track == Track("a1", "Daft Punk feat. Pharrell Williams", "r1", "Get Lucky")
+
+
+def test_lookup_tracks_error_returns_all_none():
+    lb = FakeLB(lookup_error=ListenBrainzError("401"))
+    assert lookup_tracks(lb, [("A", "S"), ("B", "T")]) == [None, None]
+
+
+def test_lookup_tracks_empty_request_makes_no_call():
+    lb = FakeLB()
+    assert lookup_tracks(lb, []) == []
+    assert lb.calls == []

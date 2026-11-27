@@ -8,6 +8,7 @@ from music_recommander.listenbrainz import (
     ListenBrainzClient,
     ListenBrainzError,
     ListenBrainzUnavailable,
+    LookupMatch,
 )
 
 BASE = "https://api.listenbrainz.org"
@@ -267,3 +268,87 @@ def test_track_count():
         200, json={"playlist": {"track": [{}, {}]}}
     )
     assert make().playlist_track_count("p1") == 2
+
+
+LOOKUP = f"{BASE}/1/metadata/lookup/"
+
+
+def lookup_hit(i):
+    return {
+        "artist_credit_name": f"Artist {i}",
+        "artist_mbids": [f"a{i}", f"b{i}"],
+        "recording_mbid": f"r{i}",
+        "recording_name": f"Song {i}",
+        "release_mbid": f"rel{i}",
+        "release_name": f"Album {i}",
+    }
+
+
+def echo_lookup(request):
+    body = json.loads(request.content)
+    n = len(body["recordings"])
+    start = int(body["recordings"][0]["artist_name"].split()[-1])
+    return httpx.Response(200, json=[lookup_hit(start + i) for i in range(n)])
+
+
+@respx.mock
+def test_lookup_recordings_sends_body_and_token():
+    route = respx.post(LOOKUP).respond(200, json=[lookup_hit(0)])
+    (match,) = make().lookup_recordings([("Artist 0", "Song 0")])
+    assert match == LookupMatch(("a0", "b0"), "Artist 0", "r0", "Song 0")
+    req = route.calls[0].request
+    assert req.headers["Authorization"] == "Token tok"
+    assert json.loads(req.content) == {
+        "recordings": [{"artist_name": "Artist 0", "recording_name": "Song 0"}]
+    }
+
+
+@respx.mock
+def test_lookup_recordings_chunks_of_50():
+    route = respx.post(LOOKUP).mock(side_effect=echo_lookup)
+    items = [(f"Artist {i}", f"Song {i}") for i in range(120)]
+    matches = make().lookup_recordings(items)
+    assert route.call_count == 3
+    sizes = [len(json.loads(c.request.content)["recordings"]) for c in route.calls]
+    assert sizes == [50, 50, 20]
+    assert [m.recording_mbid for m in matches] == [f"r{i}" for i in range(120)]
+
+
+@respx.mock
+def test_lookup_recordings_empty_entries_are_misses():
+    respx.post(LOOKUP).respond(200, json=[{}, None, lookup_hit(2), {"recording_mbid": ""}])
+    items = [(f"Artist {i}", f"Song {i}") for i in range(4)]
+    matches = make().lookup_recordings(items)
+    assert [m and m.recording_mbid for m in matches] == [None, None, "r2", None]
+
+
+@respx.mock
+def test_lookup_recordings_accepts_wrapped_list_and_short_response():
+    respx.post(LOOKUP).respond(200, json={"recordings": [lookup_hit(0)]})
+    matches = make().lookup_recordings([("Artist 0", "Song 0"), ("Artist 1", "Song 1")])
+    assert [m and m.recording_mbid for m in matches] == ["r0", None]
+
+
+def test_lookup_recordings_without_token_raises_without_call():
+    with respx.mock:
+        with pytest.raises(ListenBrainzError, match="token not configured"):
+            make(None).lookup_recordings([("A", "S")])
+        assert len(respx.calls) == 0
+
+
+@respx.mock
+@pytest.mark.parametrize("status", [401, 403])
+def test_lookup_recordings_unauthorized_raises(status):
+    route = respx.post(LOOKUP).respond(status, json={"error": "no"})
+    with pytest.raises(ListenBrainzError):
+        make().lookup_recordings([("A", "S")])
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_lookup_recordings_retries_server_errors():
+    route = respx.post(LOOKUP).mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=[lookup_hit(0)])]
+    )
+    (match,) = make().lookup_recordings([("Artist 0", "Song 0")])
+    assert match is not None and route.call_count == 2

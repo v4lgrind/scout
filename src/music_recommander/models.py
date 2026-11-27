@@ -98,4 +98,5 @@ class GenerationStats:
     llm_calls: int = 0
     rounds: int = 0
     mb_unavailable: int = 0  # proposals skipped because MusicBrainz did not answer
+    lb_matched: int = 0  # proposals resolved by the ListenBrainz lookup (no MusicBrainz search)
     rejections: Counter = field(default_factory=Counter)  # RejectReason -> count

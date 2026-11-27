@@ -36,7 +36,7 @@ def test_cli_eval_prints_rates(env, monkeypatch, capsys):
     lines = dict(line.split(": ", 1) for line in out.strip().splitlines())
     assert list(lines) == [
         "proposals", "accepted", "valid_rate", "rejections", "fallbacks",
-        "llm_calls", "rounds", "mb_unavailable", "final_tracks", "status", "duration_s",
+        "llm_calls", "rounds", "mb_unavailable", "lb_matched", "final_tracks", "status", "duration_s",
     ]
     assert lines["valid_rate"] == "78.1"
     assert lines["status"] == "success"

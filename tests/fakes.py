@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from music_recommander.listenbrainz import ListenBrainzError, PopularRecording
+from music_recommander.listenbrainz import ListenBrainzError, LookupMatch, PopularRecording
 from music_recommander.models import Listen, Recommendation
 from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
 
@@ -45,6 +45,8 @@ class FakeLB:
         listens_error: Exception | None = None,
         write_error: Exception | None = None,
         playlists: dict[str, list[str]] | None = None,
+        lookup: dict[tuple[str, str], LookupMatch] | None = None,
+        lookup_error: Exception | None = None,
     ):
         self.popular = popular or {}
         self.raise_popular = raise_popular
@@ -52,6 +54,8 @@ class FakeLB:
         self.listens_error = listens_error
         self.write_error = write_error
         self.playlists = playlists if playlists is not None else {}  # mbid -> recording mbids
+        self.lookup = lookup or {}  # exact (artist, title) -> match
+        self.lookup_error = lookup_error
         self.calls: list[tuple] = []
 
     def write_calls(self) -> list[tuple]:
@@ -62,6 +66,12 @@ class FakeLB:
         if self.raise_popular:
             raise ListenBrainzError("boom")
         return self.popular.get(artist_mbid, [])
+
+    def lookup_recordings(self, items: list[tuple[str, str]]) -> list[LookupMatch | None]:
+        self.calls.append(("lookup_recordings", list(items)))
+        if self.lookup_error is not None:
+            raise self.lookup_error
+        return [self.lookup.get(item) for item in items]
 
     def get_listens(self, user: str, max_ts: int | None = None, count: int = 1000) -> list[Listen]:
         self.calls.append(("get_listens", user, max_ts))

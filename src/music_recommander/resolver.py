@@ -1,12 +1,16 @@
 """Resolve LLM proposals to MusicBrainz artists and recordings."""
 
+import logging
 import re
 from collections import defaultdict
+from collections.abc import Callable
 
-from .listenbrainz import ListenBrainzClient, ListenBrainzError
+from .listenbrainz import ListenBrainzClient, ListenBrainzError, LookupMatch
 from .models import ResolvedArtist, TitleHint, Track
 from .musicbrainz import MusicBrainzClient
 from .normalize import norm_name, norm_title
+
+logger = logging.getLogger(__name__)
 
 _DECADE = re.compile(r"(\d{4})'?s", re.IGNORECASE)
 
@@ -97,3 +101,44 @@ def popular_track(
         return None
     best = max(groups.values(), key=len)  # max keeps the first of equal sizes
     return Track(artist.mbid, artist.name, best[0].mbid, best[0].title)
+
+
+def _confirms(match: LookupMatch | None, artist: str, title: str) -> bool:
+    """The lookup is fuzzy: keep only an answer naming the requested song by the requested artist."""
+    if match is None:
+        return False
+    wanted = norm_title(title)
+    # norm_name drops "feat. ...", so an "A feat. B" credit confirms a request for "A".
+    return (
+        wanted != ""
+        and norm_title(match.recording_name) == wanted
+        and norm_name(match.artist_credit_name) == norm_name(artist)
+    )
+
+
+def lookup_tracks(
+    lb: ListenBrainzClient,
+    requests: list[tuple[str, str]],
+    on_error: Callable[[ListenBrainzError], None] | None = None,
+) -> list[Track | None]:
+    """Resolve (artist, title) pairs in one ListenBrainz lookup; None where not confirmed.
+
+    Never raises: a ListenBrainz failure yields all None (and calls `on_error`).
+    """
+    if not requests:
+        return []
+    try:
+        matches = lb.lookup_recordings(requests)
+    except ListenBrainzError as exc:
+        logger.warning("ListenBrainz lookup failed, using MusicBrainz only: %s", exc)
+        if on_error is not None:
+            on_error(exc)
+        return [None] * len(requests)
+    out: list[Track | None] = []
+    for i, (artist, title) in enumerate(requests):
+        m = matches[i] if i < len(matches) else None
+        if m is not None and _confirms(m, artist, title):
+            out.append(Track(m.artist_mbids[0], m.artist_credit_name, m.recording_mbid, m.recording_name))
+        else:
+            out.append(None)
+    return out
