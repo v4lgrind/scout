@@ -163,3 +163,36 @@ def test_non_streaming_request_has_no_stream_flag():
     route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion(json.dumps(GOOD)))
     client().recommend("sys", "user")
     assert "stream" not in json.loads(route.calls[0].request.content)
+
+
+class StepClock:
+    """Advances `step` seconds each time it is read."""
+
+    def __init__(self, step: float):
+        self.now, self.step = 0.0, step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+def endless_reasoning() -> httpx.Response:
+    return sse(*[delta(reasoning_content="hmm ") for _ in range(50)], done=False)
+
+
+@respx.mock
+def test_streaming_call_over_deadline_is_retried_then_fails():
+    route = respx.post(f"{BASE}/chat/completions").mock(side_effect=[endless_reasoning(), endless_reasoning()])
+    with pytest.raises(LLMError, match="exceeded 100 s"):
+        client(stream=True, deadline=100, clock=StepClock(10)).recommend("sys", "user")
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_streaming_call_over_deadline_retries_once():
+    route = respx.post(f"{BASE}/chat/completions").mock(
+        side_effect=[endless_reasoning(), sse(delta(content=json.dumps(GOOD)))]
+    )
+    recs = client(stream=True, deadline=100, clock=StepClock(10)).recommend("sys", "user")
+    assert len(recs) == len(GOOD["recommendations"])
+    assert route.call_count == 2

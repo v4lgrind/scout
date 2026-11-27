@@ -1,5 +1,7 @@
 import json
 import re
+import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -10,6 +12,15 @@ from music_recommander.models import Recommendation, RecommendationList
 
 class LLMError(Exception):
     pass
+
+
+class LLMTimeout(LLMError):
+    """One call streamed for longer than the deadline (e.g. a model stuck in a thinking loop)."""
+
+
+# A normal call takes ~2 min; a model looping in its reasoning keeps the stream alive forever,
+# so the per-read timeout never fires. Cap the whole call instead.
+DEFAULT_DEADLINE = 900
 
 
 RESPONSE_SCHEMA: dict[str, Any] = {
@@ -62,6 +73,8 @@ class LLMClient:
         temperature: float = 0.5,
         timeout: float = 300,
         stream: bool = False,
+        deadline: float = DEFAULT_DEADLINE,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._http = http
         self._base = base_url.rstrip("/")
@@ -72,6 +85,8 @@ class LLMClient:
         # Streaming keeps the connection busy, so proxies such as Cloudflare
         # (100 s idle cut-off) don't drop long generations.
         self._stream = stream
+        self._deadline = deadline
+        self._clock = clock
 
     @property
     def model(self) -> str:
@@ -111,9 +126,12 @@ class LLMClient:
         Only `delta.content` is kept: `reasoning_content` (thinking models) is not the answer.
         """
         parts: list[str] = []
+        started = self._clock()
         with self._http.stream("POST", url, json=body, headers=self._headers(), timeout=self._timeout) as resp:
             resp.raise_for_status()
             for line in resp.iter_lines():
+                if self._clock() - started > self._deadline:
+                    raise LLMTimeout(f"LLM call exceeded {self._deadline:.0f} s")
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
@@ -128,11 +146,15 @@ class LLMClient:
     def recommend(self, system: str, user: str) -> list[Recommendation]:
         last: Exception | None = None
         for _ in range(2):
-            content = self._call(system, user)
             try:
+                content = self._call(system, user)
                 return RecommendationList.model_validate(json.loads(_strip_fences(content))).recommendations
+            except LLMTimeout as exc:
+                last = exc
             except (ValueError, ValidationError) as exc:  # JSONDecodeError is a ValueError
                 last = exc
+        if isinstance(last, LLMTimeout):
+            raise LLMError(f"{last} twice")
         raise LLMError(f"LLM returned invalid output twice: {last}")
 
     def list_models(self) -> list[str]:

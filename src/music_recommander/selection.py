@@ -2,6 +2,7 @@
 
 import logging
 import random
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -170,8 +171,13 @@ class _Selection:
 
     def ask(self, user: str) -> list[Recommendation]:
         self.stats.llm_calls += 1
+        started = time.monotonic()
+        logger.info("LLM call %d started", self.stats.llm_calls)
         recs = self.ctx.llm.recommend(self.system, user)
         self.stats.proposals += len(recs)
+        logger.info(
+            "LLM call %d: %d proposals in %.0f s", self.stats.llm_calls, len(recs), time.monotonic() - started
+        )
         return recs
 
     def guarded(self, fn: Callable[[], T]) -> T | None:
@@ -216,6 +222,7 @@ class _Selection:
 
     def check(self, rnd: int, category: Category, recs: list[Recommendation]) -> list[Rejection]:
         rejected = []
+        before = sum(len(v) for v in self.accepted.values())
         ordered = _by_confidence(recs)
         for rec, pre in zip(ordered, self.prematch(ordered)):
             if pre is not None:
@@ -233,6 +240,11 @@ class _Selection:
                 rejected.append(result)
                 self.rejections.append((rnd, result))
                 self.stats.rejections[result.reason] += 1
+        logger.info(
+            "Round %d (%s): %d accepted, %d rejected; total new=%d known=%d",
+            rnd, category, sum(len(v) for v in self.accepted.values()) - before, len(rejected),
+            len(self.accepted["new"]), len(self.accepted["known"]),
+        )
         return rejected
 
     def initial(self) -> dict[Category, list[Rejection]]:
