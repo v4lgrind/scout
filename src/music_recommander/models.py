@@ -97,4 +97,5 @@ class GenerationStats:
     fallbacks: int = 0
     llm_calls: int = 0
     rounds: int = 0
+    mb_unavailable: int = 0  # proposals skipped because MusicBrainz did not answer
     rejections: Counter = field(default_factory=Counter)  # RejectReason -> count

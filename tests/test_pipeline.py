@@ -400,3 +400,23 @@ def test_prefetch_survives_listenbrainz_failure(conn):
     counts = prefetch(deps, recent_limit=2)
 
     assert counts["synced"] == 0 and counts["artists"] == 2
+
+
+def test_musicbrainz_outage_keeps_partial_stats(conn):
+    from music_recommander.musicbrainz import MusicBrainzUnavailable
+
+    class DownMB:
+        def __getattr__(self, name):
+            def call(*a, **kw):
+                raise MusicBrainzUnavailable("busy")
+
+            return call
+
+    deps = make_deps(conn)
+    deps.mb = DownMB()
+    result = run_generation(deps, "eval", publish=False)
+
+    assert result.status == "failed" and "busy" in result.error
+    assert result.stats.proposals > 0 and result.stats.mb_unavailable == 3
+    stats = json.loads(run_row(conn, result.run_id)["stats"])
+    assert stats["proposals"] > 0 and stats["mb_unavailable"] == 3

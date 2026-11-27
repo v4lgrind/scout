@@ -356,6 +356,10 @@ def run_generation(
         conn.rollback()
         logger.exception("Run %s failed", run_id)
         result.error = str(exc)
+        # select() attaches what it learned before failing: keep it visible in the UI and eval.
+        if hasattr(exc, "selection_stats"):
+            result.stats = exc.selection_stats
+            _store_rejections(conn, run_id, exc.selection_rejections)
     finally:
         _finish(deps, result)
     return result

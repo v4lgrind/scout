@@ -15,7 +15,7 @@ from music_recommander.models import (
     ResolvedArtist,
     TitleHint,
 )
-from music_recommander.musicbrainz import ArtistCandidate, RecordingCandidate
+from music_recommander.musicbrainz import ArtistCandidate, MusicBrainzUnavailable, RecordingCandidate
 from music_recommander.prompting import Profile, load_prompts
 from music_recommander.selection import (
     Exclusions,
@@ -317,3 +317,35 @@ def test_blank_title_hints_skipped_before_real_ones():
     mixed = validate(ctx, rec("New 1", titles=(" ", "Song")), "new", set())
     assert isinstance(mixed, Accepted) and mixed.source == "llm"
     assert [c for c in ctx.mb.calls if c[0] == "search_recordings"] == [("search_recordings", "n1", "Song")]
+
+
+class FlakyMB(FakeMB):
+    """FakeMB whose artist search raises MusicBrainzUnavailable for chosen names (or always)."""
+
+    def __init__(self, base: FakeMB, down: set[str] | None = None, always: bool = False):
+        super().__init__(base.artists, base.recordings, base.browse)
+        self.down, self.always = down or set(), always
+
+    def search_artists(self, name, limit=10):
+        if self.always or name in self.down:
+            self.calls.append(("search_artists", name))
+            raise MusicBrainzUnavailable("busy")
+        return super().search_artists(name, limit)
+
+
+def test_musicbrainz_outage_on_one_proposal_skips_it():
+    ctx = make_ctx(mb=FlakyMB(build_mb(), down={"New 0", "New 5"}))
+    result = select(ctx)
+    assert len(result.tracks) == 50
+    assert "New 0" not in {t.track.artist_name for t in result.tracks}
+    assert result.stats.mb_unavailable == 2
+    assert all(r.rec.artist not in {"New 0", "New 5"} for _, r in result.rejections)
+
+
+def test_persistent_musicbrainz_outage_aborts_with_partial_stats():
+    ctx = make_ctx(mb=FlakyMB(build_mb(), always=True))
+    with pytest.raises(MusicBrainzUnavailable) as info:
+        select(ctx)
+    stats = info.value.selection_stats
+    assert stats.mb_unavailable == 3
+    assert stats.proposals > 0 and stats.llm_calls > 0

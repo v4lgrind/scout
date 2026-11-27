@@ -48,6 +48,7 @@ def _print_report(result: RunResult, duration_s: float) -> None:
         ("fallbacks", s.fallbacks),
         ("llm_calls", s.llm_calls),
         ("rounds", s.rounds),
+        ("mb_unavailable", s.mb_unavailable),
         ("final_tracks", result.tracks),
         ("status", result.status),
         ("duration_s", round(duration_s, 1)),

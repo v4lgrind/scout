@@ -1,9 +1,10 @@
 """Validate LLM proposals, ask for replacements, fall back to popular tracks and compose the playlist."""
 
+import logging
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from .history import KnownSets
 from .models import (
@@ -15,6 +16,7 @@ from .models import (
     Rejection,
     ResolvedArtist,
 )
+from .musicbrainz import MusicBrainzUnavailable
 from .normalize import norm_name, norm_title
 from .prompting import Profile, Prompts, render_known, render_new, render_replacement
 from .resolver import popular_track, resolve_artist, resolve_title
@@ -25,6 +27,11 @@ MIN_TOTAL = 40
 MAX_ROUNDS = 3
 SEEDS_PER_CALL = 5
 MAX_REPLACEMENTS_PER_CALL = 15
+# Each failure already includes ~5 min of retries inside the MusicBrainz client.
+MAX_CONSECUTIVE_MB_FAILURES = 3
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 _QUOTA: dict[Category, int] = {"new": QUOTA_NEW, "known": QUOTA_KNOWN}
 _CATEGORIES: tuple[Category, ...] = ("new", "known")
@@ -140,6 +147,7 @@ class _Selection:
         self.accepted: dict[Category, list[Accepted]] = {"new": [], "known": []}
         self.accepted_mbids: set[str] = set()
         self.rejections: list[tuple[int, Rejection]] = []
+        self.mb_streak = 0
 
     def under_quota(self, category: Category) -> bool:
         return len(self.accepted[category]) < _QUOTA[category]
@@ -154,10 +162,30 @@ class _Selection:
         self.stats.proposals += len(recs)
         return recs
 
+    def guarded(self, fn: Callable[[], T]) -> T | None:
+        """Run one MusicBrainz-backed step; skip it (None) when MusicBrainz is down.
+
+        A skipped proposal is never published, so nothing unverified gets through. Only a
+        persistent outage (MAX_CONSECUTIVE_MB_FAILURES in a row) aborts the generation.
+        """
+        try:
+            result = fn()
+        except MusicBrainzUnavailable:
+            self.stats.mb_unavailable += 1
+            self.mb_streak += 1
+            logger.warning("MusicBrainz unavailable, skipping a proposal (%d in a row)", self.mb_streak)
+            if self.mb_streak >= MAX_CONSECUTIVE_MB_FAILURES:
+                raise
+            return None
+        self.mb_streak = 0
+        return result
+
     def check(self, rnd: int, category: Category, recs: list[Recommendation]) -> list[Rejection]:
         rejected = []
         for rec in _by_confidence(recs):
-            result = validate(self.ctx, rec, category, self.accepted_mbids)
+            result = self.guarded(lambda rec=rec: validate(self.ctx, rec, category, self.accepted_mbids))
+            if result is None:
+                continue
             if isinstance(result, Accepted):
                 self.accept(result)
             else:
@@ -199,7 +227,7 @@ class _Selection:
             if not self.under_quota(c) or artist.mbid in self.accepted_mbids:
                 continue
             avoid = _never_played(self.ctx, artist) if c == "known" else (set(), set())
-            track = popular_track(self.ctx.lb, self.ctx.mb, artist, *avoid)
+            track = self.guarded(lambda artist=artist, avoid=avoid: popular_track(self.ctx.lb, self.ctx.mb, artist, *avoid))
             if track is not None:
                 self.accept(Accepted(c, rej.rec, track, "fallback"))
 
@@ -215,8 +243,14 @@ class _Selection:
 
 def select(ctx: SelectionContext) -> SelectionResult:
     s = _Selection(ctx)
-    s.replace(s.initial())
-    s.fallback()
+    try:
+        s.replace(s.initial())
+        s.fallback()
+    except Exception as exc:
+        # Keep what was learned (stats, rejections) so a failed run still shows its numbers.
+        exc.selection_stats = s.stats  # type: ignore[attr-defined]
+        exc.selection_rejections = s.rejections  # type: ignore[attr-defined]
+        raise
     tracks = s.compose()
     s.stats.accepted = len(tracks)
     s.stats.fallbacks = sum(1 for t in tracks if t.source == "fallback")
