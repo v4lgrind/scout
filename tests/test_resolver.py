@@ -185,3 +185,24 @@ def test_lookup_tracks_empty_request_makes_no_call():
     lb = FakeLB()
     assert lookup_tracks(lb, []) == []
     assert lb.calls == []
+
+
+def test_lookup_tracks_never_raises_on_malformed_response():
+    class BadLB:
+        def lookup_recordings(self, items):
+            raise ValueError("not json")
+
+    errors = []
+    assert lookup_tracks(BadLB(), [("A", "Song")], errors.append) == [None]
+    assert len(errors) == 1
+
+
+def test_lookup_tracks_rejects_blank_artist():
+    lb = FakeLB(lookup={("", "Song"): LookupMatch(("m",), "", "r", "Song")})
+    assert lookup_tracks(lb, [("", "Song")]) == [None]
+
+
+def test_parse_match_ignores_non_list_artist_mbids():
+    from music_recommander.listenbrainz import _parse_match
+
+    assert _parse_match({"recording_mbid": "r", "artist_mbids": "abc", "recording_name": "S"}) is None

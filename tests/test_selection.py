@@ -446,3 +446,21 @@ def test_lb_matched_counts_every_lookup_resolved_proposal():
     assert result.stats.lb_matched == 64
     assert ctx.mb.calls == []
     assert len(result.tracks) == 50
+
+
+def test_lookup_matches_do_not_reset_musicbrainz_outage_counter():
+    # Every other proposal is confirmed by ListenBrainz (no MusicBrainz call); the others hit a
+    # MusicBrainz outage. Three MusicBrainz failures in a row must still abort the run.
+    lookup = {(f"New {i}", "Song"): lb_match(f"n{i}", f"New {i}", "Song") for i in range(1, 300, 2)}
+    ctx = make_ctx(mb=FlakyMB(build_mb(), always=True), lb=build_lb(lookup=lookup))
+    with pytest.raises(MusicBrainzUnavailable) as info:
+        select(ctx)
+    assert info.value.selection_stats.mb_unavailable == 3
+
+
+def test_blank_artist_is_not_sent_to_lookup():
+    ctx = make_ctx(lb=build_lb(), llm=FakeLLM(script(new=lambda seed, n: rec("  ", seed) if n == 0 else valid_new(seed, n))))
+    select(ctx)
+    for call in ctx.lb.calls:
+        if call[0] == "lookup_recordings":
+            assert all(artist.strip() for artist, _ in call[1])

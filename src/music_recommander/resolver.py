@@ -111,6 +111,7 @@ def _confirms(match: LookupMatch | None, artist: str, title: str) -> bool:
     # norm_name drops "feat. ...", so an "A feat. B" credit confirms a request for "A".
     return (
         wanted != ""
+        and norm_name(artist) != ""
         and norm_title(match.recording_name) == wanted
         and norm_name(match.artist_credit_name) == norm_name(artist)
     )
@@ -119,7 +120,7 @@ def _confirms(match: LookupMatch | None, artist: str, title: str) -> bool:
 def lookup_tracks(
     lb: ListenBrainzClient,
     requests: list[tuple[str, str]],
-    on_error: Callable[[ListenBrainzError], None] | None = None,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> list[Track | None]:
     """Resolve (artist, title) pairs in one ListenBrainz lookup; None where not confirmed.
 
@@ -129,7 +130,7 @@ def lookup_tracks(
         return []
     try:
         matches = lb.lookup_recordings(requests)
-    except ListenBrainzError as exc:
+    except (ListenBrainzError, ValueError, TypeError) as exc:  # malformed body: same as unavailable
         logger.warning("ListenBrainz lookup failed, using MusicBrainz only: %s", exc)
         if on_error is not None:
             on_error(exc)

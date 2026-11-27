@@ -59,7 +59,8 @@ def _parse_match(raw: Any) -> LookupMatch | None:
     if not isinstance(raw, dict):
         return None
     recording = raw.get("recording_mbid")
-    mbids = tuple(m for m in raw.get("artist_mbids") or () if isinstance(m, str) and m)
+    raw_mbids = raw.get("artist_mbids")
+    mbids = tuple(m for m in raw_mbids if isinstance(m, str) and m) if isinstance(raw_mbids, list) else ()
     if not isinstance(recording, str) or not recording or not mbids:
         return None
     return LookupMatch(

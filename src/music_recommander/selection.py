@@ -203,6 +203,8 @@ class _Selection:
         owners: list[int] = []
         requests: list[tuple[str, str]] = []
         for i, rec in enumerate(recs):
+            if not rec.artist.strip():
+                continue
             for hint in rec.titles:
                 if hint.title.strip():
                     owners.append(i)
@@ -218,9 +220,11 @@ class _Selection:
         for rec, pre in zip(ordered, self.prematch(ordered)):
             if pre is not None:
                 self.stats.lb_matched += 1
-            result = self.guarded(
-                lambda rec=rec, pre=pre: validate(self.ctx, rec, category, self.accepted_mbids, pre)
-            )
+            if pre is not None:
+                # Confirmed by ListenBrainz: no MusicBrainz call, so it must not reset the outage counter.
+                result = validate(self.ctx, rec, category, self.accepted_mbids, pre)
+            else:
+                result = self.guarded(lambda rec=rec: validate(self.ctx, rec, category, self.accepted_mbids))
             if result is None:
                 continue
             if isinstance(result, Accepted):
