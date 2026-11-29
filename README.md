@@ -23,6 +23,24 @@ ListenBrainz history --> LLM (Ollama, any OpenAI-compatible API)
 
 The run happens on Sunday at 21:00 (Europe/Paris by default). If a step fails, it retries hourly, up to 6 times, then keeps last week's playlist and sends a notification.
 
+## Screenshots
+
+**History**: each weekly playlist with its success rate, the recent runs, and a button to run now.
+
+![History page](docs/screenshots/history.png)
+
+**Weekly playlist**: every track with the reason the LLM gave, the artist it started from, and whether you kept it.
+
+![Weekly playlist page](docs/screenshots/week.png)
+
+**First-time setup**: password, ListenBrainz account and LLM server; Jellyfin and notifications are optional.
+
+![Setup wizard](docs/screenshots/setup.png)
+
+**Settings**: everything can be changed later; secrets are never shown back.
+
+![Settings page](docs/screenshots/settings.png)
+
 ## Requirements
 
 - A ListenBrainz account and user token.
