@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-29
+
+First public version.
+
+### Added
+
+- Weekly discovery playlist: about 40 tracks from artists you have never played and 10 unplayed
+  tracks from artists you listened to in the last 90 days, published as one public ListenBrainz
+  playlist that keeps the same MBID every week (for Explo).
+- Recommendations from any OpenAI-compatible LLM (Ollama, OpenRouter, Open WebUI…), with
+  streaming so proxies such as Cloudflare do not cut long generations, and a 15-minute cap per call.
+- Every suggestion is checked before publishing: ListenBrainz batch lookup first, then MusicBrainz,
+  with up to 3 replacement rounds and a fallback to a popular real track.
+- Local 30-day MusicBrainz cache refreshed every night, and tolerance to MusicBrainz outages.
+- Learning from Jellyfin favorites and repeat listens, with an 8-week cool-down for suggested artists.
+- Scheduler (Sunday 21:00 by default) with hourly retries and Apprise notifications.
+- Web UI: setup wizard, history, per-week tracks with the LLM's reasons, run now, settings, optional login.
+- `scout eval` command to compare models and prompts without publishing.
+- Docker image `ghcr.io/v4lgrind/scout`.
+
+[Unreleased]: https://github.com/v4lgrind/scout/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/v4lgrind/scout/releases/tag/v0.1.0
