@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- README: DeepSeek V4 Pro on OpenRouter is the tested setup; local models need a 30B-class model
+  and are not validated yet. The privacy section now says the history goes to the configured LLM.
+- Default playlist description no longer says "self-hosted LLM".
+
 ## [0.1.0] - 2026-11-29
 
 First public version.
