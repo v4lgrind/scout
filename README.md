@@ -109,7 +109,7 @@ Settings can be set in the web UI or with environment variables. Environment var
 
 The tested setup is **DeepSeek V4 Pro on [OpenRouter](https://openrouter.ai)** (`LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=deepseek/deepseek-v4-pro`): a weekly run takes 5 to 20 minutes and about 35 to 50 % of its suggestions pass validation, the rest being replaced automatically.
 
-A local server (Ollama, llama.cpp…) works if it runs a strong model: the prompts are long (hundreds of artist names) and every title is checked, so small models mostly invent tracks. Expect a 30B-class model or larger with enough VRAM for a long context; no local setup has been validated yet.
+Any OpenAI-compatible server works, local (Ollama, llama.cpp…) or cloud. How accurate the suggestions are depends on the model you choose: every title is checked, and invented tracks are replaced or dropped.
 
 Compare candidates on your own history with the eval command, which generates a playlist without publishing it and prints quality rates (valid rate, rejections, fallbacks). Results vary from run to run because seed artists are drawn at random: compare at least 3 runs per model.
 
