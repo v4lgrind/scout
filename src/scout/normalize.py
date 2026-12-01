@@ -38,3 +38,17 @@ def norm_title(s: str) -> str:
     if m and _SUFFIX_WORDS.search(m.group(2).casefold()):
         s = m.group(1)
     return _clean(_fold(s)) or raw.strip().casefold()
+
+
+def same_title(a: str, b: str) -> bool:
+    """Whether two titles name the same song.
+
+    Normally the bracketed part is ignored ("Grey (Original Mix)" = "Grey"), but it can be part
+    of the real title, written without brackets elsewhere: "21st Century (Digital Boy)" is also
+    the same as "21st Century Digital Boy".
+    """
+    short_a, short_b = norm_title(a), norm_title(b)
+    if short_a and short_a == short_b:
+        return True
+    full_a, full_b = _clean(_fold(a)), _clean(_fold(b))
+    return full_a != "" and full_a == full_b

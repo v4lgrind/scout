@@ -206,3 +206,11 @@ def test_parse_match_ignores_non_list_artist_mbids():
     from scout.listenbrainz import _parse_match
 
     assert _parse_match({"recording_mbid": "r", "artist_mbids": "abc", "recording_name": "S"}) is None
+
+
+def test_lookup_confirms_a_title_whose_brackets_were_dropped():
+    from scout.listenbrainz import LookupMatch
+    from scout.resolver import _confirms
+
+    match = LookupMatch(("br",), "Bad Religion", "r1", "21st Century (Digital Boy)")
+    assert _confirms(match, "Bad Religion", "21st Century Digital Boy")

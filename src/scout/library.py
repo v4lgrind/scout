@@ -3,7 +3,7 @@ from typing import Any, Protocol
 import httpx
 
 from scout.models import LibTrack
-from scout.normalize import norm_name, norm_title
+from scout.normalize import norm_name, norm_title, same_title
 
 _PAGE_SIZE = 1000
 _MBID_KEY = "MusicBrainzRecording"
@@ -105,7 +105,7 @@ def track_matches(
     if lib.recording_mbid and recording_mbid and lib.recording_mbid == recording_mbid:
         return True
     wanted_title = norm_title(title)
-    if not wanted_title or norm_title(lib.title) != wanted_title:
+    if not wanted_title or not same_title(lib.title, title):
         return False
     wanted = norm_name(artist_name)
     return wanted != "" and any(norm_name(a) == wanted for a in lib.artists)

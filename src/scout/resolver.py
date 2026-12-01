@@ -8,7 +8,7 @@ from collections.abc import Callable
 from .listenbrainz import ListenBrainzClient, ListenBrainzError, LookupMatch
 from .models import ResolvedArtist, TitleHint, Track
 from .musicbrainz import MusicBrainzClient
-from .normalize import norm_name, norm_title
+from .normalize import norm_name, norm_title, same_title
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def resolve_title(
         matches = [
             r
             for r in mb.search_recordings(artist.mbid, hint.title)
-            if norm_title(r.title) == wanted and artist.mbid in r.artist_mbids
+            if same_title(r.title, hint.title) and artist.mbid in r.artist_mbids
         ]
         if not matches:
             continue
@@ -112,7 +112,7 @@ def _confirms(match: LookupMatch | None, artist: str, title: str) -> bool:
     return (
         wanted != ""
         and norm_name(artist) != ""
-        and norm_title(match.recording_name) == wanted
+        and same_title(match.recording_name, title)
         and norm_name(match.artist_credit_name) == norm_name(artist)
     )
 

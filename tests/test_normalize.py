@@ -63,3 +63,14 @@ def test_title_suffix_needs_whole_word():
 def test_title_suffix_after_en_and_em_dash():
     assert norm_title("Title – 2011 Remaster") == "title"
     assert norm_title("Title — Live at Wembley") == "title"
+
+
+def test_same_title_accepts_a_bracketed_part_written_without_brackets():
+    from scout.normalize import same_title
+
+    assert same_title("21st Century (Digital Boy)", "21st Century Digital Boy")
+    assert same_title("Grey (Original Mix)", "Grey")
+    assert same_title("Trop beau", "Trop Beau")
+    assert same_title("What’s up, people?!", "What's Up, People⁈")
+    assert not same_title("21st Century (Digital Boy)", "Digital Boy")
+    assert not same_title("", "")
