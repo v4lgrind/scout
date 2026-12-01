@@ -1,0 +1,22 @@
+LISTENER PROFILE
+Recent favourites (last 90 days, play count): {{ recent_top_artists }}
+All-time favourites: {{ alltime_top_artists }}
+Past discoveries the listener loved: {{ successes }}
+
+ARTISTS THE LISTENER ALREADY KNOWS (a hint, not a complete list):
+{{ excluded_artists }}
+
+TASK
+For each seed artist below, recommend up to 3 artists the listener has probably
+never heard and that a fan of the seed would enjoy. Fewer is fine: one or two
+artists you know are better than three with a guess. Mix established and
+lesser-known artists. For each, give 1 or 2 recordings, or an empty list.
+
+SEEDS: {{ seeds }}
+
+EXAMPLE OF ONE VALID ITEM
+{"seed": "Radiohead", "artist": "Grandaddy", "country": "US",
+ "active_decade": "2000s",
+ "titles": [{"title": "The Crystal Lake", "album": "The Sophtware Slump"}],
+ "reason": "Melancholic, textured indie rock close to Radiohead's OK Computer era",
+ "confidence": "high"}

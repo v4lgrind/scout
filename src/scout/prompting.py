@@ -16,6 +16,7 @@ REASON_TEXT: dict[RejectReason, str] = {
     "not_requested": "artist was not in the requested list",
 }
 
+DEFAULT_VERSION = "v2"
 _MAX_RECENT = 50
 _MAX_ALLTIME = 30
 
@@ -38,7 +39,7 @@ class Profile:
 
 
 def load_prompts(prompt_dir: Path | None = None) -> Prompts:
-    base = prompt_dir if prompt_dir is not None else Path(str(resources.files("scout") / "prompts" / "v1"))
+    base = prompt_dir if prompt_dir is not None else Path(str(resources.files("scout") / "prompts" / DEFAULT_VERSION))
     env = Environment(undefined=StrictUndefined, autoescape=False, trim_blocks=True, lstrip_blocks=True)
 
     def tpl(name: str) -> Template:

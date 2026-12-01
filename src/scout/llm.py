@@ -25,6 +25,9 @@ class LLMTimeout(LLMError):
 # A normal call takes ~2 min; a model looping in its reasoning keeps the stream alive forever,
 # so the per-read timeout never fires. Cap the whole call instead.
 DEFAULT_DEADLINE = 900
+# Reasoning included. A normal answer takes ~3k tokens; a reasoning loop is cut much sooner
+# than by the deadline (the truncated answer is invalid and retried once).
+MAX_TOKENS = 8192
 
 
 RESPONSE_SCHEMA: dict[str, Any] = {
@@ -103,6 +106,7 @@ class LLMClient:
         body = {
             "model": self._model,
             "temperature": self._temperature,
+            "max_tokens": MAX_TOKENS,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},

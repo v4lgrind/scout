@@ -15,12 +15,32 @@ def rej(reason="already_played", titles=("Song",)):
 
 
 def test_load_prompts_version():
-    assert load_prompts().version == "v1"
+    assert load_prompts().version == "v2"
 
 
-def test_system_rule_six():
+def test_v1_prompts_stay_loadable_for_comparison():
+    from importlib import resources
+    from pathlib import Path
+
+    assert load_prompts(Path(str(resources.files("scout") / "prompts" / "v1"))).version == "v1"
+
+
+def test_system_prompt_lets_the_model_skip_instead_of_deliberating():
     s = load_prompts().system.render()
-    assert "In discovery tasks, never recommend a seed artist" in s
+    assert "In discovery tasks, do not recommend a seed artist" in s
+    assert "drop it and pick" in s and "Never deliberate" in s
+    assert "check_artists" not in s
+
+
+def test_system_prompt_asks_for_one_batch_check_when_tools_are_on():
+    s = load_prompts().system.render(tools=True)
+    assert "ONE check_artists call" in s and "ONE check_recordings call" in s
+
+
+def test_new_artists_prompt_allows_fewer_than_three():
+    out = render_new(load_prompts(), Profile([], [], [], ["Muse"]), ["Radiohead"])
+    assert "up to 3 artists" in out and "Fewer is fine" in out
+    assert "a hint, not a complete list" in out
 
 
 def test_render_new_contains_seeds_and_exclusions():

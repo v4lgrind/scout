@@ -197,3 +197,10 @@ def test_streaming_call_over_deadline_retries_once():
     recs = client(stream=True, deadline=100, clock=StepClock(10)).recommend("sys", "user")
     assert len(recs) == len(GOOD["recommendations"])
     assert route.call_count == 2
+
+
+@respx.mock
+def test_requests_cap_the_answer_length():
+    route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion(json.dumps(GOOD)))
+    client().recommend("s", "u")
+    assert json.loads(route.calls[0].request.content)["max_tokens"] == 8192

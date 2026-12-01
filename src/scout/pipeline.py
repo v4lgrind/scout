@@ -53,10 +53,9 @@ Trigger = Literal["scheduled", "manual", "eval"]
 RECENT_DAYS = 90
 RECENT_TOP = 50
 ALLTIME_TOP = 150
-# Most listened artists sent as "do not recommend". 400 names cost ~1k tokens; the full history
-# (thousands of artists) would not fit, and validation still filters exhaustively afterwards.
-EXCLUDED_KNOWN = 400
-MAX_EXCLUDED = 600
+# Most listened artists, sent only as a hint: validation filters every known artist afterwards,
+# and a long hard "do not recommend" list made thinking models loop while checking it.
+EXCLUDED_KNOWN = 150
 NEW_SEEDS = 17
 KNOWN_ARTISTS = 13
 PLAYED_TITLES = 40
@@ -225,14 +224,6 @@ def _known(conn: sqlite3.Connection, library: list[LibTrack]) -> tuple[KnownSets
     return known, library_played
 
 
-def _excluded_names(known: list[str], suggested: set[str]) -> list[str]:
-    """Recently suggested artists first (they would be re-proposed most), then the most played."""
-    out: dict[str, str] = {}
-    for name in sorted(suggested) + known:
-        out.setdefault(norm_name(name), name)
-    return list(out.values())[:MAX_EXCLUDED]
-
-
 def _context(deps: Deps, now_ts: int, library: list[LibTrack]) -> SelectionContext:
     conn = deps.conn
     known, library_played = _known(conn, library)
@@ -244,9 +235,7 @@ def _context(deps: Deps, now_ts: int, library: list[LibTrack]) -> SelectionConte
         recent_top=recent,
         alltime_top=alltime,
         successes=successes,
-        excluded=_excluded_names(
-            [a.name for a in top_artists(conn, None, EXCLUDED_KNOWN)], exclusions.artist_names
-        ),
+        excluded=[a.name for a in top_artists(conn, None, EXCLUDED_KNOWN)],
     )
     seeds = pick_seeds(
         recent, alltime, successes, recently_used_seeds(conn, now_ts), NEW_SEEDS, deps.rng
