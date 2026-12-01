@@ -14,6 +14,10 @@ class LLMError(Exception):
     pass
 
 
+class LLMBatchFailed(LLMError):
+    """The model failed one request twice (looping or invalid output): skip it, the server is up."""
+
+
 class LLMTimeout(LLMError):
     """One call streamed for longer than the deadline (e.g. a model stuck in a thinking loop)."""
 
@@ -154,8 +158,8 @@ class LLMClient:
             except (ValueError, ValidationError) as exc:  # JSONDecodeError is a ValueError
                 last = exc
         if isinstance(last, LLMTimeout):
-            raise LLMError(f"{last} twice")
-        raise LLMError(f"LLM returned invalid output twice: {last}")
+            raise LLMBatchFailed(f"{last} twice")
+        raise LLMBatchFailed(f"LLM returned invalid output twice: {last}")
 
     def list_models(self) -> list[str]:
         try:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from .history import KnownSets
+from .llm import LLMBatchFailed
 from .models import (
     Accepted,
     ArtistCount,
@@ -173,7 +174,14 @@ class _Selection:
         self.stats.llm_calls += 1
         started = time.monotonic()
         logger.info("LLM call %d started", self.stats.llm_calls)
-        recs = self.ctx.llm.recommend(self.system, user)
+        try:
+            recs = self.ctx.llm.recommend(self.system, user)
+        except LLMBatchFailed as exc:
+            # One request the model cannot answer (e.g. a reasoning loop) must not sink the run:
+            # its places are filled by the other requests and the replacement rounds.
+            self.stats.llm_failed += 1
+            logger.warning("LLM call %d skipped: %s", self.stats.llm_calls, exc)
+            return []
         self.stats.proposals += len(recs)
         logger.info(
             "LLM call %d: %d proposals in %.0f s", self.stats.llm_calls, len(recs), time.monotonic() - started

@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from scout.llm import LLMClient, LLMError
+from scout.llm import LLMBatchFailed, LLMClient, LLMError
 
 BASE = "http://llm.test/v1"
 GOOD = {
@@ -70,7 +70,7 @@ def test_invalid_then_valid_retries_once():
 @respx.mock
 def test_twice_invalid_raises():
     route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion("nope"))
-    with pytest.raises(LLMError):
+    with pytest.raises(LLMBatchFailed):
         client().recommend("s", "u")
     assert route.call_count == 2
 
@@ -93,8 +93,9 @@ def test_connection_error_raises_llmerror():
 @respx.mock
 def test_http_error_raises_llmerror():
     respx.post(f"{BASE}/chat/completions").mock(return_value=httpx.Response(500))
-    with pytest.raises(LLMError):
+    with pytest.raises(LLMError) as err:
         client().recommend("s", "u")
+    assert not isinstance(err.value, LLMBatchFailed)  # a server error is not a bad batch
 
 
 @respx.mock

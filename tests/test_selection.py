@@ -19,6 +19,7 @@ from scout.models import (
 from scout.musicbrainz import ArtistCandidate, MusicBrainzUnavailable, RecordingCandidate
 from scout.prompting import Profile, load_prompts
 from scout.selection import (
+    MIN_TOTAL,
     Exclusions,
     InsufficientTracks,
     SelectionContext,
@@ -489,3 +490,32 @@ def test_blank_artist_is_not_sent_to_lookup():
     for call in ctx.lb.calls:
         if call[0] == "lookup_recordings":
             assert all(artist.strip() for artist, _ in call[1])
+
+
+def test_a_batch_the_model_fails_twice_is_skipped_and_the_run_goes_on():
+    from scout.llm import LLMBatchFailed
+
+    base = script()
+    calls = itertools.count()
+
+    def respond(system, user):
+        if next(calls) == 1:  # the second "new artists" batch loops twice
+            raise LLMBatchFailed("LLM call exceeded 900 s twice")
+        return base(system, user)
+
+    ctx = make_ctx(llm=FakeLLM(respond))
+    result = select(ctx)
+
+    assert result.stats.llm_failed == 1
+    # The 15 lost proposals are not asked again; spare known tracks keep the playlist above MIN_TOTAL.
+    assert MIN_TOTAL <= len(result.tracks) < 50
+
+
+def test_a_server_error_still_aborts_the_run():
+    from scout.llm import LLMError
+
+    def respond(system, user):
+        raise LLMError("LLM request failed: 502")
+
+    with pytest.raises(LLMError):
+        select(make_ctx(llm=FakeLLM(respond)))
