@@ -27,7 +27,7 @@ from .tools import ScoutTools
 
 QUOTA_NEW = 40
 QUOTA_KNOWN = 10
-MIN_TOTAL = 40
+MIN_TOTAL = 30  # below this, last week's playlist is kept
 MAX_ROUNDS = 3
 SEEDS_PER_CALL = 5
 MAX_REPLACEMENTS_PER_CALL = 15

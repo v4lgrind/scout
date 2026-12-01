@@ -280,13 +280,19 @@ def test_shortfall_filled_from_other_category():
 
 
 def test_insufficient_raises():
-    new = lambda seed, n: valid_new(seed, n) if n < 23 else None
+    new = lambda seed, n: valid_new(seed, n) if n < 22 else None
     ctx = make_ctx(llm=FakeLLM(script(new=new, known_count=7)))
     with pytest.raises(InsufficientTracks) as exc:
         select(ctx)
-    assert exc.value.count == 30
-    assert exc.value.stats.accepted == 30
-    assert str(exc.value) == "only 30 valid tracks (minimum 40)"
+    assert exc.value.count == 29
+    assert exc.value.stats.accepted == 29
+    assert str(exc.value) == "only 29 valid tracks (minimum 30)"
+
+
+def test_thirty_tracks_are_enough_to_publish():
+    new = lambda seed, n: valid_new(seed, n) if n < 23 else None
+    result = select(make_ctx(llm=FakeLLM(script(new=new, known_count=7))))
+    assert len(result.tracks) == 30
 
 
 def test_no_duplicate_artists():

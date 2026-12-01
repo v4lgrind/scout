@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- A playlist is published from 30 valid tracks (was 40).
 - Prompt v2 (default): up to 3 artists per seed, drop an artist rather than deliberate, optional
   country, decade and album, and the 150 most played artists as a hint instead of a hard list of
   600. Each answer is capped at 8192 tokens.

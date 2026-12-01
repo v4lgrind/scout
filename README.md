@@ -21,7 +21,7 @@ ListenBrainz history --> LLM (any OpenAI-compatible API)
               Explo imports it --> Jellyfin library
 ```
 
-The run happens on Sunday at 21:00 (Europe/Paris by default). If a step fails, it retries hourly, up to 6 times, then keeps last week's playlist and sends a notification.
+The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs at least 30 valid tracks to be published. If a step fails, it retries hourly, up to 6 times, then keeps last week's playlist and sends a notification.
 
 ## Screenshots
 

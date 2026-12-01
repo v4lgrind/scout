@@ -215,7 +215,7 @@ def test_insufficient_tracks(conn):
 
     assert result.status == "insufficient"
     assert result.tracks == 0
-    assert "minimum 40" in result.error
+    assert "minimum 30" in result.error
     assert run_row(conn, result.run_id)["status"] == "insufficient"
     assert deps.lb.write_calls() == []
     assert count(conn, "SELECT COUNT(*) FROM seeds_used") == 0
