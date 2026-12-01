@@ -43,32 +43,47 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). If a step fails, i
 
 ## Requirements
 
-- A ListenBrainz account and user token.
+- A music server (Jellyfin, Navidrome, Plex…) that sends what you play to ListenBrainz: Scout learns your taste from that history. With Jellyfin, install the ListenBrainz plugin (Dashboard → Plugins → Catalog) and enter your ListenBrainz token in it.
+- A ListenBrainz account and [user token](https://listenbrainz.org/settings/).
 - An OpenAI-compatible LLM API, cloud or local (see [Choosing a model](#choosing-a-model)).
-- Optional: Jellyfin (favorites as a like signal), Apprise URLs for notifications.
-- Explo, to download the tracks and import them into your library. Without it the playlist still works on ListenBrainz, but Scout cannot tell which tracks reached your library, so it learns only from re-listens.
+- Optional: Jellyfin (favorites as a like signal, housekeeping), Apprise URLs for notifications.
+- [Explo](https://github.com/LumePart/Explo), to download the tracks into your library. It is included in the example compose file. Without it the playlist still works on ListenBrainz, but Scout cannot tell which tracks reached your library, so it learns only from re-listens.
 
 ## Install
 
-Copy `docker-compose.example.yml` to `docker-compose.yml`, then:
+The example compose file starts Scout and Explo together (Explo downloads from YouTube; slskd and Ollama are optional blocks), with one `.env` file for both.
 
-```sh
-docker compose up -d
-```
+1. Get the two files and create the folders (create them yourself so Scout and Explo, both uid 1000, can write in them):
 
-Data (SQLite database) lives in `./data`, mounted at `/data`. The web UI listens on port 8080.
+   ```sh
+   cp docker-compose.example.yml docker-compose.yml
+   cp .env.example .env
+   mkdir -p data explo discoveries
+   ```
 
-The container starts as root only to create `/data` and give it to the `app` user (uid 1000), then drops privileges and runs as that user, so a `./data` folder created by Docker as root works out of the box. To run as another user from the start, set `user: "1000:1000"` (or your own uid:gid) in the compose file; the data folder must then already be writable by that user.
+2. Fill `.env`: ListenBrainz, LLM (or leave it empty and use Scout's setup page) and Jellyfin.
+3. In Jellyfin, mount the discoveries folder at `DISCOVERIES_PATH` (for example `- /path/to/discoveries:/discoveries` in Jellyfin's compose file) and add it as a new music library named like `JELLYFIN_DISCOVERIES_LIBRARY`. See [Recommended layout](#recommended-layout).
+4. Start everything:
+
+   ```sh
+   docker compose up -d
+   ```
+
+Scout listens on port 8080 and keeps its SQLite database in `./data`; Explo's web UI is on port 7288. Values set in `.env` show as locked in Scout's settings; change them in `.env` and run `docker compose up -d` again.
+
+Explo's web UI has no password by default: set `UI_USERNAME` and `UI_PASSWORD` in its `environment` if other people can reach port 7288.
+
+Scout alone: keep only the `scout` service. Its container starts as root only to create `/data` and give it to the `app` user (uid 1000), then drops privileges; to run as another user from the start, set `user: "1000:1000"` (or your own uid:gid), and make the data folder writable by that user.
 
 ## First run
 
-1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then enter your ListenBrainz username and token, the LLM URL and model, and optionally Jellyfin and Apprise.
-2. Click **Run now** to generate the first playlist. The public playlist is created on the first run.
+1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then complete what `.env` did not set (LLM, optionally Jellyfin and Apprise).
+2. Click **Run now** to generate the first playlist (5 to 20 minutes). The public playlist is created on the first run.
 3. Copy the playlist URL shown in the page header.
 
 ## Explo import
 
-1. In Explo's web interface, import a custom playlist by pasting the playlist URL.
+1. Open Explo's web interface (port 7288). Its setup wizard is already filled from `.env`: confirm it. Then import a custom playlist by pasting the playlist URL.
 2. Set auto-refresh to **7 days**. The playlist keeps the same MBID and its content is replaced each week, so Explo follows it automatically.
 3. Explo refreshes at 04:00 and its download job is a separate cron that reads the cache. Make the download for this playlist run **after** the 04:00 refresh (for example 05:00), otherwise it downloads last week's content.
 

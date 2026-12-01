@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The example compose file now starts Scout and Explo together (YouTube downloads; slskd and
+  Ollama as optional blocks), configured from one shared `.env` file.
 - README: DeepSeek V4 Pro on OpenRouter is the tested setup; accuracy depends on the chosen model.
   The privacy section now says the history goes to the configured LLM.
 - Default playlist description no longer says "self-hosted LLM".
