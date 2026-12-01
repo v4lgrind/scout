@@ -23,6 +23,7 @@ from .musicbrainz import MusicBrainzUnavailable
 from .normalize import norm_name, norm_title
 from .prompting import Profile, Prompts, render_known, render_new, render_replacement
 from .resolver import lookup_tracks, popular_track, resolve_artist, resolve_title
+from .tools import ScoutTools
 
 QUOTA_NEW = 40
 QUOTA_KNOWN = 10
@@ -69,6 +70,7 @@ class SelectionContext:
     played: Callable[[ResolvedArtist], tuple[set[str], set[str]]]  # (recording mbids, title norms)
     library_played: set[tuple[str, str]]  # (norm artist, norm title)
     rng: random.Random
+    tools_enabled: bool = False  # let the LLM check its candidates (function calling)
 
 
 @dataclass
@@ -155,7 +157,8 @@ def validate(
 class _Selection:
     def __init__(self, ctx: SelectionContext):
         self.ctx = ctx
-        self.system = ctx.prompts.system.render()
+        self.tools = ScoutTools(ctx.mb, ctx.lb, ctx.known, ctx.exclusions) if ctx.tools_enabled else None
+        self.system = ctx.prompts.system.render(tools=self.tools is not None)
         self.stats = GenerationStats()
         self.accepted: dict[Category, list[Accepted]] = {"new": [], "known": []}
         self.accepted_mbids: set[str] = set()
@@ -175,13 +178,16 @@ class _Selection:
         started = time.monotonic()
         logger.info("LLM call %d started", self.stats.llm_calls)
         try:
-            recs = self.ctx.llm.recommend(self.system, user)
+            recs = self.ctx.llm.recommend(self.system, user, tools=self.tools)
         except LLMBatchFailed as exc:
             # One request the model cannot answer (e.g. a reasoning loop) must not sink the run:
-            # its places are filled by the other requests and the replacement rounds.
+            # the other requests (and spare known tracks) still fill the playlist.
             self.stats.llm_failed += 1
             logger.warning("LLM call %d skipped: %s", self.stats.llm_calls, exc)
             return []
+        finally:
+            if self.tools is not None:
+                self.stats.tool_calls = self.tools.calls
         self.stats.proposals += len(recs)
         logger.info(
             "LLM call %d: %d proposals in %.0f s", self.stats.llm_calls, len(recs), time.monotonic() - started

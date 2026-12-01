@@ -97,6 +97,7 @@ class GenerationStats:
     accepted: int = 0
     fallbacks: int = 0
     llm_calls: int = 0
+    tool_calls: int = 0  # check_artists / check_recordings calls made by the LLM
     llm_failed: int = 0  # requests skipped because the model failed them twice
     rounds: int = 0
     mb_unavailable: int = 0  # proposals skipped because MusicBrainz did not answer

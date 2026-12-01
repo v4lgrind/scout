@@ -257,6 +257,7 @@ def _context(deps: Deps, now_ts: int, library: list[LibTrack]) -> SelectionConte
         played=lambda artist: played_keys(conn, artist.mbid, artist.name),
         library_played=library_played,
         rng=deps.rng,
+        tools_enabled=bool(deps.settings.get("llm_tools")),
     )
 
 

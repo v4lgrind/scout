@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `LLM_TOOLS`: the model can check its candidates with two batch tools (artists on MusicBrainz,
+  including whether you know them; titles in one ListenBrainz lookup) before answering.
 - "Start over" in the settings and `scout reset --yes`: forget every recommendation while keeping
   settings, listening history and the playlist.
 - README: recommended layout with discoveries in their own Jellyfin library.
@@ -17,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Prompt v2 (default): up to 3 artists per seed, drop an artist rather than deliberate, optional
+  country, decade and album, and the 150 most played artists as a hint instead of a hard list of
+  600. Each answer is capped at 8192 tokens.
+- A request the model fails twice (reasoning loop, invalid output) is skipped instead of aborting
+  the run.
 - The example compose file now starts Scout and Explo together (YouTube downloads; slskd and
   Ollama as optional blocks), configured from one shared `.env` file.
 - README: DeepSeek V4 Pro on OpenRouter is the tested setup; accuracy depends on the chosen model.

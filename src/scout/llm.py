@@ -2,7 +2,7 @@ import json
 import re
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from pydantic import ValidationError
@@ -61,6 +61,28 @@ RESPONSE_SCHEMA: dict[str, Any] = {
     },
 }
 
+_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {"name": "recommendations", "schema": RESPONSE_SCHEMA, "strict": True},
+}
+# Tool calls allowed in one request before the model is made to answer.
+MAX_TOOL_CALLS = 10
+
+
+class Tools(Protocol):
+    schemas: list[dict[str, Any]]
+
+    def run(self, name: str, arguments: str) -> str: ...
+
+
+def _parses(content: str) -> bool:
+    try:
+        RecommendationList.model_validate(json.loads(_strip_fences(content)))
+    except (ValueError, ValidationError):
+        return False
+    return True
+
+
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*\n?(.*?)\n?```$", re.DOTALL)
 
 
@@ -102,38 +124,74 @@ class LLMClient:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
-    def _call(self, system: str, user: str) -> str:
-        body = {
-            "model": self._model,
-            "temperature": self._temperature,
-            "max_tokens": MAX_TOKENS,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"name": "recommendations", "schema": RESPONSE_SCHEMA, "strict": True},
-            },
-        }
+    def _call(self, system: str, user: str, tools: Tools | None = None) -> str:
+        """One answer. With ``tools``, the model may first call them (without the JSON schema,
+        which would forbid tool calls); the final answer is always asked under the schema."""
+        base = {"model": self._model, "temperature": self._temperature, "max_tokens": MAX_TOKENS}
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
         url = f"{self._base}/chat/completions"
+        started = self._clock()
         try:
-            if self._stream:
-                return self._call_streaming(url, {**body, "stream": True})
-            resp = self._http.post(url, json=body, headers=self._headers(), timeout=self._timeout)
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"] or ""
+            if tools is not None:
+                done = 0
+                while done < MAX_TOOL_CALLS:
+                    if self._clock() - started > self._deadline:
+                        raise LLMTimeout(f"LLM call exceeded {self._deadline:.0f} s")
+                    content, calls = self._complete(url, {**base, "messages": messages, "tools": tools.schemas})
+                    if not calls:
+                        if _parses(content):
+                            return content  # answered directly, already valid
+                        break
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": content,
+                            "tool_calls": [
+                                {"id": c["id"], "type": "function",
+                                 "function": {"name": c["name"], "arguments": c["arguments"]}}
+                                for c in calls
+                            ],
+                        }
+                    )
+                    for c in calls:
+                        done += 1
+                        messages.append(
+                            {"role": "tool", "tool_call_id": c["id"], "content": tools.run(c["name"], c["arguments"])}
+                        )
+            final: dict[str, Any] = {**base, "messages": messages, "response_format": _RESPONSE_FORMAT}
+            if tools is not None:
+                final.update(tools=tools.schemas, tool_choice="none")
+            content, _ = self._complete(url, final)
+            return content
         except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL: malformed base URL
             raise LLMError(f"LLM request failed: {exc}") from exc
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"unexpected LLM response shape: {exc}") from exc
 
-    def _call_streaming(self, url: str, body: dict) -> str:
-        """Read an OpenAI-style SSE stream and return the concatenated answer.
+    def _complete(self, url: str, body: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+        """One request: the answer text and the tool calls it asks for."""
+        if self._stream:
+            return self._call_streaming(url, {**body, "stream": True})
+        resp = self._http.post(url, json=body, headers=self._headers(), timeout=self._timeout)
+        resp.raise_for_status()
+        message = resp.json()["choices"][0]["message"]
+        calls = [
+            {"id": c.get("id") or f"call_{i}", "name": c["function"]["name"],
+             "arguments": c["function"].get("arguments") or "{}"}
+            for i, c in enumerate(message.get("tool_calls") or [])
+        ]
+        return message.get("content") or "", calls
 
-        Only `delta.content` is kept: `reasoning_content` (thinking models) is not the answer.
+    def _call_streaming(self, url: str, body: dict) -> tuple[str, list[dict[str, str]]]:
+        """Read an OpenAI-style SSE stream: the concatenated answer and the tool calls.
+
+        Only `delta.content` is kept as the answer: `reasoning_content` (thinking models) is not.
         """
         parts: list[str] = []
+        calls: dict[int, dict[str, str]] = {}
         started = self._clock()
         with self._http.stream("POST", url, json=body, headers=self._headers(), timeout=self._timeout) as resp:
             resp.raise_for_status()
@@ -146,16 +204,27 @@ class LLMClient:
                 if data == "[DONE]":
                     break
                 for choice in json.loads(data).get("choices") or []:
-                    content = (choice.get("delta") or {}).get("content")
-                    if content:
-                        parts.append(content)
-        return "".join(parts)
+                    delta = choice.get("delta") or {}
+                    if delta.get("content"):
+                        parts.append(delta["content"])
+                    for tc in delta.get("tool_calls") or []:
+                        slot = calls.setdefault(
+                            int(tc.get("index", len(calls))), {"id": "", "name": "", "arguments": ""}
+                        )
+                        fn = tc.get("function") or {}
+                        slot["id"] = tc.get("id") or slot["id"]
+                        slot["name"] = fn.get("name") or slot["name"]
+                        slot["arguments"] += fn.get("arguments") or ""
+        out = [calls[i] for i in sorted(calls)]
+        for i, c in enumerate(out):
+            c["id"] = c["id"] or f"call_{i}"
+        return "".join(parts), out
 
-    def recommend(self, system: str, user: str) -> list[Recommendation]:
+    def recommend(self, system: str, user: str, tools: Tools | None = None) -> list[Recommendation]:
         last: Exception | None = None
         for _ in range(2):
             try:
-                content = self._call(system, user)
+                content = self._call(system, user, tools)
                 return RecommendationList.model_validate(json.loads(_strip_fences(content))).recommendations
             except LLMTimeout as exc:
                 last = exc

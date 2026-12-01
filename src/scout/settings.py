@@ -41,6 +41,7 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("llm_model", "LLM_MODEL", None, required=True, group="llm"),
     FieldDef("llm_temperature", "LLM_TEMPERATURE", "0.5", kind="float", group="llm"),
     FieldDef("llm_stream", "LLM_STREAM", "true", kind="bool", group="llm"),
+    FieldDef("llm_tools", "LLM_TOOLS", "false", kind="bool", group="llm"),
     FieldDef("jellyfin_url", "JELLYFIN_URL", None, group="jellyfin"),
     FieldDef("jellyfin_api_key", "JELLYFIN_API_KEY", None, secret=True, group="jellyfin"),
     FieldDef("jellyfin_user", "JELLYFIN_USER", None, group="jellyfin"),

@@ -519,3 +519,24 @@ def test_a_server_error_still_aborts_the_run():
 
     with pytest.raises(LLMError):
         select(make_ctx(llm=FakeLLM(respond)))
+
+
+def test_tools_are_offered_and_announced_only_when_enabled():
+    from scout.tools import ScoutTools
+
+    off = make_ctx()
+    select(off)
+    assert off.llm.tools is None
+    assert "check_artists" not in off.llm.calls[0][0]
+
+    def respond(system, user):
+        ctx.llm.tools.run("check_artists", '{"names": ["New 1"]}')
+        return base(system, user)
+
+    base = script()
+    ctx = make_ctx(llm=FakeLLM(respond), tools_enabled=True)
+    result = select(ctx)
+
+    assert isinstance(ctx.llm.tools, ScoutTools)
+    assert "ONE check_artists call" in ctx.llm.calls[0][0]
+    assert result.stats.tool_calls == len(ctx.llm.calls)

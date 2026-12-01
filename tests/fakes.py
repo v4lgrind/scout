@@ -110,8 +110,9 @@ class FakeLLM:
         self.responses = responses if callable(responses) else list(responses)
         self.calls: list[tuple[str, str]] = []
 
-    def recommend(self, system: str, user: str) -> list[Recommendation]:
+    def recommend(self, system: str, user: str, tools=None) -> list[Recommendation]:
         self.calls.append((system, user))
+        self.tools = tools
         if callable(self.responses):
             return self.responses(system, user)
         return self.responses.pop(0)
