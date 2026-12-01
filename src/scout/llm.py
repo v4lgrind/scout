@@ -67,6 +67,7 @@ _RESPONSE_FORMAT = {
 }
 # Tool calls allowed in one request before the model is made to answer.
 MAX_TOOL_CALLS = 10
+_PROTECTED_KEYS = {"model", "messages", "tools", "tool_choice", "response_format", "stream"}
 FINAL_ANSWER = "Now give your final answer, using what the checks returned."
 
 
@@ -105,6 +106,7 @@ class LLMClient:
         stream: bool = False,
         deadline: float = DEFAULT_DEADLINE,
         clock: Callable[[], float] = time.monotonic,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
         self._http = http
         self._base = base_url.rstrip("/")
@@ -117,6 +119,9 @@ class LLMClient:
         self._stream = stream
         self._deadline = deadline
         self._clock = clock
+        # Server-specific options added to every request, e.g. {"chat_template_kwargs":
+        # {"enable_thinking": false}}; they never replace what Scout itself controls.
+        self._extra = {k: v for k, v in (extra_body or {}).items() if k not in _PROTECTED_KEYS}
 
     @property
     def model(self) -> str:
@@ -179,6 +184,7 @@ class LLMClient:
 
     def _complete(self, url: str, body: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
         """One request: the answer text and the tool calls it asks for."""
+        body = {**self._extra, **body}
         if self._stream:
             return self._call_streaming(url, {**body, "stream": True})
         resp = self._http.post(url, json=body, headers=self._headers(), timeout=self._timeout)

@@ -285,3 +285,13 @@ def test_streamed_tool_calls_are_reassembled():
 
     assert tools.runs == [("check_artists", {"names": ["Grandaddy"]})]
     assert len(recs) == 1
+
+
+@respx.mock
+def test_extra_body_is_added_but_never_replaces_scouts_own_fields():
+    route = respx.post(f"{BASE}/chat/completions").mock(return_value=completion(json.dumps(GOOD)))
+    extra = {"chat_template_kwargs": {"enable_thinking": False}, "model": "other", "response_format": None}
+    client(extra_body=extra).recommend("s", "u")
+    body = json.loads(route.calls[0].request.content)
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["model"] == "m" and body["response_format"]["type"] == "json_schema"

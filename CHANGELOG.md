@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `LLM_EXTRA_BODY`: extra JSON options for every LLM request (e.g. to turn off thinking).
+- With tools, the model replies DONE after its checks and writes its answer once.
+- A "more artists" request when the new-artist quota is not met and nothing is left to replace.
 - `LLM_TOOLS`: the model can check its candidates with two batch tools (artists on MusicBrainz,
   including whether you know them; titles in one ListenBrainz lookup) before answering.
 - "Start over" in the settings and `scout reset --yes`: forget every recommendation while keeping
@@ -19,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Titles match with or without their bracketed part; prompt lists have no duplicate artists.
 - A playlist is published from 30 valid tracks (was 40).
 - Prompt v2 (default): up to 3 artists per seed, drop an artist rather than deliberate, optional
   country, decade and album, and the 150 most played artists as a hint instead of a hard list of

@@ -137,6 +137,7 @@ Settings can be set in the web UI or with environment variables. Environment var
 | `LLM_TEMPERATURE` | `0.5` | Sampling temperature. |
 | `LLM_STREAM` | `true` | Stream LLM responses. Keeps reverse proxies such as Cloudflare (100 s limit) from cutting long generations; set `false` if your server does not support streaming. |
 | `LLM_TOOLS` | `false` | Let the model check its candidates before answering (function calling): one batch call checks whether artists exist on MusicBrainz and whether you already know them, another checks titles. The server must support tools. |
+| `LLM_EXTRA_BODY` | - | JSON object added to every LLM request, for server-specific options. For example `{"chat_template_kwargs": {"enable_thinking": false}}` turns off the thinking of models such as Gemma or Qwen on llama.cpp, which makes them about 4 times faster here. |
 | `JELLYFIN_URL` | - | Jellyfin base URL (optional; enables favorites as a like signal). |
 | `JELLYFIN_API_KEY` | - | Jellyfin API key. **Secret.** |
 | `JELLYFIN_USER` | - | Jellyfin user whose favorites are read. |

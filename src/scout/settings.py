@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-Kind = Literal["str", "int", "float", "bool", "day", "time", "tz", "choice"]
+Kind = Literal["str", "int", "float", "bool", "day", "time", "tz", "choice", "json"]
 Source = Literal["env", "db", "default"]
 Value = str | int | float | bool | None
 
@@ -42,6 +43,7 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("llm_temperature", "LLM_TEMPERATURE", "0.5", kind="float", group="llm"),
     FieldDef("llm_stream", "LLM_STREAM", "true", kind="bool", group="llm"),
     FieldDef("llm_tools", "LLM_TOOLS", "false", kind="bool", group="llm"),
+    FieldDef("llm_extra_body", "LLM_EXTRA_BODY", None, kind="json", group="llm"),
     FieldDef("jellyfin_url", "JELLYFIN_URL", None, group="jellyfin"),
     FieldDef("jellyfin_api_key", "JELLYFIN_API_KEY", None, secret=True, group="jellyfin"),
     FieldDef("jellyfin_user", "JELLYFIN_USER", None, group="jellyfin"),
@@ -91,6 +93,7 @@ _ERRORS = {
     "time": "must be a time HH:MM between 00:00 and 23:59",
     "tz": "must be a time zone name such as Europe/Paris",
     "choice": "must be one of the listed values",
+    "json": "must be a JSON object",
 }
 
 log = logging.getLogger(__name__)
@@ -117,6 +120,11 @@ def _parse(field: FieldDef, raw: str | None) -> Value:
         return day
     if field.kind == "time":
         if not _TIME.fullmatch(raw.strip()):
+            raise ValueError(raw)
+        return raw.strip()
+    if field.kind == "json":
+        value = json.loads(raw)
+        if not isinstance(value, dict):
             raise ValueError(raw)
         return raw.strip()
     if field.kind == "choice":

@@ -45,6 +45,7 @@
   "settings.error.time": "Must be a time HH:MM between 00:00 and 23:59.",
   "settings.error.tz": "Must be a time zone name such as Europe/Paris.",
   "settings.error.choice": "Pick one of the listed values.",
+  "settings.error.json": "Must be a JSON object, such as {\"key\": \"value\"}.",
   "settings.error.schedule": "The new schedule could not be applied: check the day, time and timezone.",
 
   "reset.title": "Start over",
@@ -86,6 +87,7 @@
   "field.llm_temperature": "Temperature",
   "field.llm_stream": "Stream responses (keeps proxies such as Cloudflare from cutting long generations)",
   "field.llm_tools": "Let the model check artists and titles before answering (function calling; the server must support tools)",
+  "field.llm_extra_body": "Extra request options (JSON object, optional), e.g. {\"chat_template_kwargs\": {\"enable_thinking\": false}} to turn off a model's thinking",
   "field.jellyfin_url": "Jellyfin URL",
   "field.jellyfin_api_key": "Jellyfin API key",
   "field.jellyfin_user": "Jellyfin username",

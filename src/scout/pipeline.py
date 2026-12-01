@@ -131,6 +131,7 @@ def build_deps(
             api_key=str(api_key) if api_key else None,
             temperature=float(settings.get("llm_temperature")),  # always set: has a default
             stream=bool(settings.get("llm_stream")),
+            extra_body=json.loads(str(settings.get("llm_extra_body") or "{}")),
         ),
         library=library,
         prompts=load_prompts(prompt_dir),

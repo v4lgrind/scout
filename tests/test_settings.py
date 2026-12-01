@@ -208,3 +208,11 @@ def test_choice_setting_accepts_only_its_values(conn):
 
     assert save_settings(conn, Settings.load(conn, {}), {"housekeeping_mode": "DRY_RUN"}) == {}
     assert Settings.load(conn, {}).get("housekeeping_mode") == "dry_run"
+
+
+def test_extra_body_setting_must_be_a_json_object(conn):
+    for bad in ("not json", "[1, 2]", "3"):
+        assert "llm_extra_body" in save_settings(conn, Settings.load(conn, {}), {"llm_extra_body": bad})
+    good = '{"chat_template_kwargs": {"enable_thinking": false}}'
+    assert save_settings(conn, Settings.load(conn, {}), {"llm_extra_body": good}) == {}
+    assert Settings.load(conn, {}).get("llm_extra_body") == good
