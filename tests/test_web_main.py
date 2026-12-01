@@ -286,13 +286,28 @@ def test_published_run_tracks_page_not_labeled_unpublished(conn):
 
 
 class LockRunner(FakeRunner):
-    def exclusive(self, fn):
-        return None if self.running else fn()
+    def __init__(self, *a, files=None, conn=None, **kw):
+        super().__init__(*a, **kw)
+        self.files, self.conn, self.reset_calls, self.housekeeping_started = files, conn, [], 0
+
+    def reset(self, delete_files):
+        if self.running:
+            return None
+        self.reset_calls.append(delete_files)
+        from scout.reset import reset_recommendations
+
+        return {"counts": reset_recommendations(self.conn), "files": self.files if delete_files else None}
+
+    def start_housekeeping(self):
+        if self.running:
+            return False
+        self.housekeeping_started += 1
+        return True
 
 
 def test_reset_clears_recommendations_after_confirmation(conn):
     published_run(conn, ts(2026, 11, 8), ["success", "failure"])
-    client = logged_in_client(conn, runner=LockRunner())
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
     token = csrf(client, "/settings")
 
     r = client.post("/settings/reset", data={"csrf": token, "confirm": "on"})
@@ -305,7 +320,7 @@ def test_reset_clears_recommendations_after_confirmation(conn):
 
 def test_reset_without_confirmation_deletes_nothing(conn):
     published_run(conn, ts(2026, 11, 8), ["success"])
-    client = logged_in_client(conn, runner=LockRunner())
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
     token = csrf(client, "/settings")
 
     r = client.post("/settings/reset", data={"csrf": token})
@@ -317,7 +332,7 @@ def test_reset_without_confirmation_deletes_nothing(conn):
 
 def test_reset_refused_while_a_run_is_in_progress(conn):
     published_run(conn, ts(2026, 11, 8), ["success"])
-    client = logged_in_client(conn, runner=LockRunner(running=True))
+    client = logged_in_client(conn, runner=LockRunner(running=True, conn=conn))
     token = csrf(client, "/settings")
 
     r = client.post("/settings/reset", data={"csrf": token, "confirm": "on"})
@@ -329,7 +344,7 @@ def test_reset_refused_while_a_run_is_in_progress(conn):
 
 def test_reset_requires_csrf(conn):
     published_run(conn, ts(2026, 11, 8), ["success"])
-    client = logged_in_client(conn, runner=LockRunner())
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
 
     r = client.post("/settings/reset", data={"confirm": "on"})
 
@@ -338,9 +353,65 @@ def test_reset_requires_csrf(conn):
 
 
 def test_settings_page_offers_the_reset(conn):
-    client = logged_in_client(conn, runner=LockRunner())
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
 
     page = client.get("/settings").text
 
     assert 'action="/settings/reset"' in page
     assert 'name="confirm"' in page and "required" in page
+
+
+def test_reset_can_also_delete_files(conn):
+    from scout.housekeeping import Report
+
+    runner = LockRunner(conn=conn, files=Report(mode="wipe", deletes=["a", "b"]))
+    client = logged_in_client(conn, runner=runner)
+    save_settings(conn, Settings.load(conn, {}), {"jellyfin_url": "http://jf", "jellyfin_api_key": "k",
+                                                  "jellyfin_user": "alice"})
+    page = client.get("/settings").text
+    assert 'name="delete_files"' in page
+    token = csrf(client, "/settings")
+
+    client.post("/settings/reset", data={"csrf": token, "confirm": "on", "delete_files": "on"})
+
+    assert runner.reset_calls == [True]
+    assert t("reset.done_files", count=2) in client.get("/").text
+
+
+def test_reset_offers_no_file_deletion_without_jellyfin(conn):
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
+    assert 'name="delete_files"' not in client.get("/settings").text
+
+
+def test_housekeeping_section_shows_the_trial_report(conn):
+    from scout.housekeeping import REPORT_KEY
+
+    save_settings(conn, Settings.load(conn, {}), {"housekeeping_mode": "dry_run"})
+    kv_set(conn, REPORT_KEY, json.dumps({
+        "mode": "dry_run", "at": ts(2026, 12, 1, 3, 30), "moves": [["A/x.flac", "/music/A/x.flac"]],
+        "deletes": ["B/y.flac"], "skipped": [], "errors": ["boom"], "favorites_kept": 0,
+    }))
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
+
+    page = client.get("/settings").text
+
+    assert t("housekeeping.trial_summary", moves=1, deletes=1) in page
+    assert "B/y.flac" in page and "A/x.flac → /music/A/x.flac" in page and "boom" in page
+    assert 'action="/housekeeping/run"' in page
+
+
+def test_housekeeping_section_hidden_when_off_and_never_run(conn):
+    client = logged_in_client(conn, runner=LockRunner(conn=conn))
+    assert 'action="/housekeeping/run"' not in client.get("/settings").text
+
+
+def test_housekeeping_run_now_starts_it(conn):
+    save_settings(conn, Settings.load(conn, {}), {"housekeeping_mode": "on"})
+    runner = LockRunner(conn=conn)
+    client = logged_in_client(conn, runner=runner)
+    token = csrf(client, "/settings")
+
+    r = client.post("/housekeeping/run", data={"csrf": token})
+
+    assert r.status_code == 303 and runner.housekeeping_started == 1
+    assert t("housekeeping.started") in client.get("/settings").text

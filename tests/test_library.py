@@ -137,3 +137,34 @@ def test_in_explo_prefix_is_a_whole_folder():
     assert not in_explo(lib(path="/music/explosions/a.flac"), "/music/explo")
     assert not in_explo(lib(path="/music/explosions/a.flac"), "/music/explo/")
     assert in_explo(lib(path="/music/explo/sub/a.flac"), "/music/explo//")
+
+
+@respx.mock
+def test_tracks_keep_the_jellyfin_id():
+    respx.get(f"{URL}/Users").respond(200, json=[{"Id": "u1", "Name": "Alice"}])
+    respx.get(f"{URL}/Users/u1/Items").respond(
+        200, json={"Items": [item(0, Id="item-0")], "TotalRecordCount": 1}
+    )
+    assert make().tracks()[0].item_id == "item-0"
+
+
+@respx.mock
+def test_refresh_and_set_favorite_post_to_jellyfin():
+    respx.get(f"{URL}/Users").respond(200, json=[{"Id": "u1", "Name": "Alice"}])
+    refresh = respx.post(f"{URL}/Library/Refresh").respond(204)
+    favorite = respx.post(f"{URL}/Users/u1/FavoriteItems/item-9").respond(200, json={})
+    library = make()
+
+    library.refresh()
+    library.set_favorite("item-9")
+
+    assert refresh.called and favorite.called
+    assert favorite.calls[0].request.headers["Authorization"] == 'MediaBrowser Token="key"'
+
+
+@respx.mock
+def test_set_favorite_failure_raises_library_unavailable():
+    respx.get(f"{URL}/Users").respond(200, json=[{"Id": "u1", "Name": "Alice"}])
+    respx.post(f"{URL}/Users/u1/FavoriteItems/x").respond(500)
+    with pytest.raises(LibraryUnavailable):
+        make().set_favorite("x")

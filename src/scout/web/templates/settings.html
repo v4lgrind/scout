@@ -16,12 +16,42 @@
   {% endfor %}
   <button type="submit">{{ t("settings.submit") }}</button>
 </form>
+{% if housekeeping_mode != "off" or housekeeping_report %}
+<section class="stack housekeeping" aria-labelledby="hk-title">
+  <h2 id="hk-title">{{ t("housekeeping.title") }}</h2>
+  {% if housekeeping_report %}
+  {% set r = housekeeping_report %}
+  <p>{{ t("housekeeping.last", at=housekeeping_at) }}
+    {% if r.mode == "dry_run" %}{{ t("housekeeping.trial_summary", moves=r.moves|length, deletes=r.deletes|length) }}
+    {% else %}{{ t("housekeeping.summary", moves=r.moves|length, deletes=r.deletes|length) }}{% endif %}
+    {% if r.favorites_kept %}{{ t("housekeeping.kept", count=r.favorites_kept) }}{% endif %}</p>
+  {% for e in r.errors %}<p class="error">{{ e }}</p>{% endfor %}
+  {% if r.moves %}<details><summary>{{ t("housekeeping.moves") }} ({{ r.moves|length }})</summary>
+    <ul>{% for src, dst in r.moves %}<li>{{ src }} → {{ dst }}</li>{% endfor %}</ul></details>{% endif %}
+  {% if r.deletes %}<details><summary>{{ t("housekeeping.deletes") }} ({{ r.deletes|length }})</summary>
+    <ul>{% for path in r.deletes %}<li>{{ path }}</li>{% endfor %}</ul></details>{% endif %}
+  {% if r.skipped %}<details><summary>{{ t("housekeeping.skipped") }} ({{ r.skipped|length }})</summary>
+    <ul>{% for path, why in r.skipped %}<li>{{ path }} ({{ why }})</li>{% endfor %}</ul></details>{% endif %}
+  {% else %}
+  <p>{{ t("housekeeping.never") }}</p>
+  {% endif %}
+  {% if housekeeping_mode != "off" %}
+  <form method="post" action="/housekeeping/run">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="secondary">{{ t("housekeeping.run_now") }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 <form method="post" action="/settings/reset" class="stack reset-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset>
     <legend>{{ t("reset.title") }}</legend>
     <div class="reset">
     <p>{{ t("reset.explain") }}</p>
+    {% if can_wipe_files %}
+    <label><input type="checkbox" name="delete_files"> {{ t("reset.delete_files") }}</label>
+    {% endif %}
     <label><input type="checkbox" name="confirm" required> {{ t("reset.confirm") }}</label>
     <button type="submit" class="danger">{{ t("reset.submit") }}</button>
     </div>

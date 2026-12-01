@@ -13,8 +13,9 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
-from . import notify
+from . import housekeeping, notify
 from .pipeline import Deps, RunResult, create_run, prefetch, run_generation
+from .reset import reset_recommendations
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ T = TypeVar("T")
 
 WEEKLY_JOB = "weekly"
 NIGHTLY_JOB = "nightly"
+HOUSEKEEPING_JOB = "housekeeping"
 # A late scheduler (sleeping host, slow start) still runs the job, once, within 6 hours.
 JOB_OPTIONS = {"misfire_grace_time": 6 * 3600, "coalesce": True}
 PLAYLIST_URL = "https://listenbrainz.org/playlist/"
@@ -154,6 +156,65 @@ class Runner:
         finally:
             self.lock.release()
 
+    def housekeeping(self) -> housekeeping.Report | None:
+        """Nightly housekeeping of the discoveries folder; skipped when off or busy. Never raises."""
+        settings = self._settings_loader()
+        if settings.get("housekeeping_mode") == "off":
+            return None
+        if not self.lock.acquire(blocking=False):
+            logger.warning("Housekeeping skipped: a run is in progress")
+            return None
+        report = None
+        try:
+            deps = self._deps_factory()
+            try:
+                report = housekeeping.run_configured(
+                    deps.conn, settings, deps.library, self.now().timestamp()  # type: ignore[arg-type]
+                )
+            finally:
+                self._close(deps)
+        except Exception:
+            logger.exception("Housekeeping crashed")
+        finally:
+            self.lock.release()
+        if report is not None and report.errors:
+            shown = "\n".join(report.errors[:10])
+            self._notify(settings, "Discoveries housekeeping had errors", shown)
+        return report
+
+    def start_housekeeping(self) -> bool:
+        """Run housekeeping now in the background; False if a run is in progress."""
+        if self.is_running():
+            return False
+        thread = threading.Thread(target=self.housekeeping, daemon=True)
+        self._thread = thread
+        thread.start()
+        return True
+
+    def reset(self, delete_files: bool) -> dict[str, object] | None:
+        """Start over: optionally delete downloads (not favorites), then forget recommendations.
+        None if a run is in progress."""
+
+        def work() -> dict[str, object]:
+            deps = self._deps_factory()
+            try:
+                files = None
+                if delete_files:
+                    if deps.library is None:
+                        files = housekeeping.Report(mode="wipe", errors=["Jellyfin is not configured"])
+                    else:
+                        files = housekeeping.wipe(
+                            deps.conn,
+                            deps.library,  # type: ignore[arg-type]
+                            housekeeping.configured_root(deps.settings),
+                            self.now().timestamp(),
+                        )
+                return {"counts": reset_recommendations(deps.conn), "files": files}
+            finally:
+                self._close(deps)
+
+        return self.exclusive(work)
+
     def _after_attempt(self, result: RunResult | None, error: str, attempt: int) -> None:
         settings = self._settings_loader()
         if result is not None and result.status == "success":
@@ -206,6 +267,13 @@ def _nightly_trigger(settings: Settings) -> CronTrigger:
     )
 
 
+def _housekeeping_trigger(settings: Settings) -> CronTrigger:
+    hour, minute = str(settings.get("housekeeping_time")).split(":")
+    return CronTrigger(
+        hour=int(hour), minute=int(minute), timezone=ZoneInfo(str(settings.get("timezone")))
+    )
+
+
 def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone=ZoneInfo(str(settings.get("timezone"))))
     scheduler.add_job(
@@ -214,6 +282,9 @@ def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
     scheduler.add_job(
         runner.prefetch, _nightly_trigger(settings), id=NIGHTLY_JOB, **JOB_OPTIONS
     )
+    scheduler.add_job(
+        runner.housekeeping, _housekeeping_trigger(settings), id=HOUSEKEEPING_JOB, **JOB_OPTIONS
+    )
     runner.attach(scheduler)
     return scheduler
 
@@ -221,3 +292,4 @@ def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
 def reschedule(scheduler: BackgroundScheduler, settings: Settings) -> None:
     scheduler.reschedule_job(WEEKLY_JOB, trigger=_weekly_trigger(settings))
     scheduler.reschedule_job(NIGHTLY_JOB, trigger=_nightly_trigger(settings))
+    scheduler.reschedule_job(HOUSEKEEPING_JOB, trigger=_housekeeping_trigger(settings))

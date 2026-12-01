@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -13,6 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData
 from starlette.responses import Response
 
+from ..housekeeping import load_report
 from ..i18n import t
 from ..listenbrainz import ListenBrainzClient
 from ..llm import LLMClient, LLMError
@@ -28,6 +30,7 @@ from .auth import (
     password_is_set,
     store_password,
 )
+from .queries import format_time
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +44,7 @@ SETUP_SECTIONS: dict[str, tuple[str, ...]] = {
 }
 SETUP_REQUIRED = ("listenbrainz_user", "listenbrainz_token", "llm_base_url", "llm_model")
 ACCOUNT_KEY = "auth_username"
-SCHEDULE_KEYS = ("schedule_day", "schedule_time", "prefetch_time", "timezone")
+SCHEDULE_KEYS = ("schedule_day", "schedule_time", "prefetch_time", "housekeeping_time", "timezone")
 LLM_PROBE_TIMEOUT = 15.0
 
 HttpFactory = Callable[[], httpx.Client]
@@ -56,6 +59,7 @@ class FieldView:
     locked: bool
     is_set: bool
     error: str | None
+    choices: tuple[str, ...] = ()
 
 
 def _display(settings: Settings, key: str) -> str:
@@ -85,6 +89,7 @@ def field_view(
         locked=settings.is_locked(key),
         is_set=settings.has(key),
         error=errors.get(key),
+        choices=field.choices,
     )
 
 
@@ -254,11 +259,22 @@ def _render_settings(
     errors: dict[str, str],
     saved: bool = False,
 ) -> Response:
+    report = load_report(request.app.state.conn)
     groups: dict[str, list[FieldView]] = {}
     for field in FIELDS:
         if not field.env_only:
             groups.setdefault(field.group, []).append(field_view(settings, field.key, values, errors))
-    return render(request, "settings.html", groups=list(groups.items()), errors=errors, saved=saved)
+    return render(
+        request,
+        "settings.html",
+        groups=list(groups.items()),
+        errors=errors,
+        saved=saved,
+        housekeeping_mode=settings.get("housekeeping_mode"),
+        housekeeping_report=report,
+        housekeeping_at=format_time(report["at"], str(settings.get("timezone"))) if report else "",
+        can_wipe_files=settings.library_configured(),
+    )
 
 
 @router.get("/settings")
@@ -288,19 +304,35 @@ def settings_submit(request: Request, form: CsrfForm) -> Response:
 
 @router.post("/settings/reset")
 def settings_reset(request: Request, form: CsrfForm) -> Response:
-    """Forget every recommendation (runs, suggestions, verdicts, exclusions); keep the rest."""
+    """Forget every recommendation (runs, suggestions, verdicts, exclusions); keep the rest.
+    With ``delete_files``, also delete the downloaded files that are not favorites."""
     if form.get("confirm") != "on":
         request.session["flash"] = t("reset.unconfirmed")
         return _redirect("/settings")
     conn = request.app.state.conn
     runner = request.app.state.runner
-    counts = (
-        reset_recommendations(conn) if runner is None
-        else runner.exclusive(lambda: reset_recommendations(conn))
-    )
-    if counts is None:
+    delete_files = form.get("delete_files") == "on"
+    if runner is None:
+        result: dict[str, Any] | None = {"counts": reset_recommendations(conn), "files": None}
+    else:
+        result = runner.reset(delete_files)
+    if result is None:
         request.session["flash"] = t("run.busy")
         return _redirect("/settings")
-    logger.info("Recommendations reset: %s", counts)
-    request.session["flash"] = t("reset.done")
+    logger.info("Recommendations reset: %s", result["counts"])
+    files = result["files"]
+    if files is not None and files.errors:
+        request.session["flash"] = t("reset.files_failed", count=len(files.errors))
+    elif files is not None:
+        request.session["flash"] = t("reset.done_files", count=len(files.deletes))
+    else:
+        request.session["flash"] = t("reset.done")
     return _redirect("/")
+
+
+@router.post("/housekeeping/run")
+def housekeeping_run(request: Request, form: CsrfForm) -> Response:
+    runner = request.app.state.runner
+    started = runner is not None and runner.start_housekeeping()
+    request.session["flash"] = t("housekeeping.started" if started else "run.busy")
+    return _redirect("/settings")

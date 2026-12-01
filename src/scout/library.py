@@ -29,6 +29,7 @@ def _to_track(item: dict[str, Any]) -> LibTrack:
         path=item.get("Path", ""),
         recording_mbid=(item.get("ProviderIds") or {}).get(_MBID_KEY) or None,
         favorite=bool((item.get("UserData") or {}).get("IsFavorite", False)),
+        item_id=item.get("Id", ""),
     )
 
 
@@ -54,6 +55,19 @@ class JellyfinLibrary:
             return resp.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise LibraryUnavailable(f"Jellyfin request failed: {exc}") from exc
+
+    def _post(self, path: str) -> None:
+        try:
+            self._http.post(self._base + path, headers=self._headers).raise_for_status()
+        except httpx.HTTPError as exc:
+            raise LibraryUnavailable(f"Jellyfin request failed: {exc}") from exc
+
+    def refresh(self) -> None:
+        """Ask Jellyfin to scan its libraries (it returns at once and scans in the background)."""
+        self._post("/Library/Refresh")
+
+    def set_favorite(self, item_id: str) -> None:
+        self._post(f"/Users/{self._user_id()}/FavoriteItems/{item_id}")
 
     def _user_id(self) -> str:
         wanted = self._user_name.casefold()

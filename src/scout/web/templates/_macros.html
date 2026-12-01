@@ -13,6 +13,15 @@
     <option value="true"{% if f.value == "true" %} selected{% endif %}>{{ t("common.yes") }}</option>
     <option value="false"{% if f.value != "true" %} selected{% endif %}>{{ t("common.no") }}</option>
   </select>
+  {% elif f.kind == "choice" %}
+  <select id="{{ f.key }}" name="{{ f.key }}"
+    {%- if f.locked %} disabled{% endif %}
+    {%- if notes %} aria-describedby="{{ notes | join(" ") }}"{% endif %}
+    {%- if f.error %} aria-invalid="true"{% endif %}>
+    {% for c in f.choices %}
+    <option value="{{ c }}"{% if f.value == c %} selected{% endif %}>{{ t("choice." ~ f.key ~ "." ~ c) }}</option>
+    {% endfor %}
+  </select>
   {% else %}
   <input id="{{ f.key }}" name="{{ f.key }}" type="{{ "password" if f.secret else "text" }}" value="{{ f.value }}"
     {%- if f.secret %} autocomplete="off"{% endif %}

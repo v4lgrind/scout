@@ -72,6 +72,7 @@ class LibTrack:
     path: str
     recording_mbid: str | None
     favorite: bool
+    item_id: str = ""  # Jellyfin id: changes when the file moves, never stored
 
 
 @dataclass

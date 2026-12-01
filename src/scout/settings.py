@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-Kind = Literal["str", "int", "float", "bool", "day", "time", "tz"]
+Kind = Literal["str", "int", "float", "bool", "day", "time", "tz", "choice"]
 Source = Literal["env", "db", "default"]
 Value = str | int | float | bool | None
 
@@ -25,6 +25,7 @@ class FieldDef:
     required: bool = False
     env_only: bool = False
     group: str = "general"
+    choices: tuple[str, ...] = ()  # allowed values for kind="choice"
 
 
 FIELDS: tuple[FieldDef, ...] = (
@@ -44,6 +45,13 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("jellyfin_api_key", "JELLYFIN_API_KEY", None, secret=True, group="jellyfin"),
     FieldDef("jellyfin_user", "JELLYFIN_USER", None, group="jellyfin"),
     FieldDef("jellyfin_explo_path", "JELLYFIN_EXPLO_PATH", "/music/explo/", group="jellyfin"),
+    FieldDef(
+        "housekeeping_mode", "HOUSEKEEPING_MODE", "off",
+        kind="choice", choices=("off", "dry_run", "on"), group="housekeeping",
+    ),
+    FieldDef("housekeeping_days", "HOUSEKEEPING_DAYS", "30", kind="int", group="housekeeping"),
+    FieldDef("keep_destination", "KEEP_DESTINATION", None, group="housekeeping"),
+    FieldDef("housekeeping_time", "HOUSEKEEPING_TIME", "04:30", kind="time", group="housekeeping"),
     FieldDef("schedule_day", "SCHEDULE_DAY", "sun", kind="day", group="schedule"),
     FieldDef("schedule_time", "SCHEDULE_TIME", "21:00", kind="time", group="schedule"),
     FieldDef("prefetch_time", "PREFETCH_TIME", "03:30", kind="time", group="schedule"),
@@ -81,6 +89,7 @@ _ERRORS = {
     "day": "must be one of " + ", ".join(WEEKDAYS),
     "time": "must be a time HH:MM between 00:00 and 23:59",
     "tz": "must be a time zone name such as Europe/Paris",
+    "choice": "must be one of the listed values",
 }
 
 log = logging.getLogger(__name__)
@@ -109,6 +118,11 @@ def _parse(field: FieldDef, raw: str | None) -> Value:
         if not _TIME.fullmatch(raw.strip()):
             raise ValueError(raw)
         return raw.strip()
+    if field.kind == "choice":
+        value = raw.strip().lower()
+        if value not in field.choices:
+            raise ValueError(raw)
+        return value
     if field.kind == "tz":
         try:
             ZoneInfo(raw.strip())

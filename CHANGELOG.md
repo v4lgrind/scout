@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - "Start over" in the settings and `scout reset --yes`: forget every recommendation while keeping
   settings, listening history and the playlist.
 - README: recommended layout with discoveries in their own Jellyfin library.
+- Housekeeping of the discoveries folder (off by default, with a trial mode): deletes downloads
+  that are not favorites after 30 days and can move favorites to the main library, marking them
+  favorite again in Jellyfin. "Start over" can also delete the downloaded files.
 
 ### Changed
 

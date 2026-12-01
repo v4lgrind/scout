@@ -205,7 +205,7 @@ def test_reschedule_replaces_weekly_job(conn):
     reschedule(scheduler, make_settings(conn, SCHEDULE_DAY="fri", SCHEDULE_TIME="08:30", TZ="UTC"))
     fields = {f.name: str(f) for f in scheduler.get_job("weekly").trigger.fields}
     assert (fields["day_of_week"], fields["hour"], fields["minute"]) == ("fri", "8", "30")
-    assert {j.id for j in scheduler.get_jobs()} == {"weekly", "nightly"}
+    assert {j.id for j in scheduler.get_jobs()} == {"weekly", "nightly", "housekeeping"}
 
 
 def test_default_retry_adds_date_job(conn):
@@ -305,3 +305,73 @@ def test_runner_prefetch_never_raises(conn, monkeypatch):
     h.runner._deps_factory = no_deps
     assert h.runner.prefetch() is None
     assert not h.runner.lock.locked()
+
+
+def test_housekeeping_skipped_when_off(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    monkeypatch.setattr(sched.housekeeping, "run_configured", lambda *a: pytest.fail("must not run"))
+    assert h.runner.housekeeping() is None
+
+
+def test_housekeeping_runs_closes_and_notifies_errors(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, HOUSEKEEPING_MODE="on")
+    report = sched.housekeeping.Report(mode="on", errors=["delete x: denied"])
+    monkeypatch.setattr(sched.housekeeping, "run_configured", lambda *a: report)
+
+    assert h.runner.housekeeping() is report
+
+    assert h.closed == 1
+    assert h.notes == [("Discoveries housekeeping had errors", "delete x: denied")]
+    assert not h.runner.is_running()
+
+
+def test_housekeeping_skipped_while_busy(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, HOUSEKEEPING_MODE="dry_run")
+    monkeypatch.setattr(sched.housekeeping, "run_configured", lambda *a: pytest.fail("must not run"))
+    h.runner.lock.acquire()
+    assert h.runner.housekeeping() is None
+    assert h.runner.start_housekeeping() is False
+    h.runner.lock.release()
+
+
+def test_housekeeping_crash_releases_the_lock(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, HOUSEKEEPING_MODE="on")
+
+    def boom(*a):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(sched.housekeeping, "run_configured", boom)
+    assert h.runner.housekeeping() is None
+    assert not h.runner.is_running()
+
+
+def test_reset_forgets_recommendations_and_wipes_files_on_request(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    conn.execute("INSERT INTO runs (trigger, started_at, status) VALUES ('manual', 1, 'success')")
+    conn.commit()
+    wiped = []
+    monkeypatch.setattr(
+        sched.housekeeping, "wipe", lambda c, lib, root, now: wiped.append(root) or "files-report"
+    )
+    h_deps = h.deps
+
+    def deps_with_library():
+        deps = h_deps()
+        deps.library = object()
+        return deps
+
+    h.runner._deps_factory = deps_with_library
+
+    out = h.runner.reset(delete_files=True)
+
+    assert out["counts"]["runs"] == 1 and out["files"] == "files-report"
+    assert len(wiped) == 1
+    assert h.runner.reset(delete_files=False)["files"] is None
+    assert not h.runner.is_running()
+
+
+def test_reset_refused_while_busy(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    h.runner.lock.acquire()
+    assert h.runner.reset(delete_files=False) is None
+    h.runner.lock.release()

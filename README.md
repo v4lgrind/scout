@@ -79,9 +79,24 @@ Keep discoveries out of your main music library, so they do not mix with your al
 1. Point Explo's downloads at a folder of their own, outside your music library, for example `/srv/discoveries` (not `/srv/music/discoveries`).
 2. In Jellyfin, add it as a separate music library, for example "Discoveries", and set Explo's `LIBRARY_NAME` to that library.
 3. Set `JELLYFIN_EXPLO_PATH` to that folder **as Jellyfin sees it** (its path inside the Jellyfin container), for example `/discoveries/`.
-4. To keep a track you like, move it into your main library: Scout still recognises it there (by MusicBrainz id, or artist and title), so the like counts.
+4. Mount that folder in Scout too, **at the same path as in Jellyfin**, if you want Scout's housekeeping (below).
 
 Do not move your existing music to reorganise it: Jellyfin treats moved files as new items and loses their play counts and favorites.
+
+## Housekeeping
+
+Scout can keep the discoveries folder tidy every night (04:30 by default, after Explo's download):
+
+- files that are not Jellyfin favorites are deleted once they are older than 30 days (`HOUSEKEEPING_DAYS`);
+- favorites are moved to `KEEP_DESTINATION` (for example your main library, as `Artist/Album/file`) and marked favorite again in Jellyfin, since Jellyfin gives moved files a new id. Leave it empty to keep favorites where they are; they are then never deleted.
+
+It is off by default. Set **Housekeeping** to *Trial* first: Scout then only lists what it would move and delete (Settings → Housekeeping → Check now). Switch to *On* once the list looks right.
+
+Requirements:
+
+- the discoveries folder (and `KEEP_DESTINATION`, if set) is mounted in Scout at the **same path** as in Jellyfin;
+- Scout runs as uid 1000: it must be allowed to write in those folders (for example run Explo with the same uid, or `chown` the folder);
+- Jellyfin must be configured: without the list of favorites, Scout never deletes anything.
 
 ## Starting over
 
@@ -91,7 +106,7 @@ To forget every recommendation (past weeks, verdicts, excluded artists, used see
 docker compose exec scout scout reset --yes
 ```
 
-Settings, listening history and the playlist address are kept, so Explo keeps following the same playlist. Downloaded files are not touched: empty the discoveries folder yourself, then rescan the Jellyfin library.
+Settings, listening history and the playlist address are kept, so Explo keeps following the same playlist. In the web UI you can also tick **Also delete the downloaded files that are not favorites**; otherwise empty the discoveries folder yourself, then rescan the Jellyfin library.
 
 ## Configuration
 
@@ -109,7 +124,11 @@ Settings can be set in the web UI or with environment variables. Environment var
 | `JELLYFIN_URL` | - | Jellyfin base URL (optional; enables favorites as a like signal). |
 | `JELLYFIN_API_KEY` | - | Jellyfin API key. **Secret.** |
 | `JELLYFIN_USER` | - | Jellyfin user whose favorites are read. |
-| `JELLYFIN_EXPLO_PATH` | `/music/explo/` | Folder where Explo downloads land, as Jellyfin sees it (see [Recommended layout](#recommended-layout)). |
+| `JELLYFIN_EXPLO_PATH` | `/music/explo/` | Discoveries folder where Explo downloads land, as Jellyfin sees it (see [Recommended layout](#recommended-layout)). |
+| `HOUSEKEEPING_MODE` | `off` | `off`, `dry_run` (only list what would change) or `on`. See [Housekeeping](#housekeeping). |
+| `HOUSEKEEPING_DAYS` | `30` | Delete downloads that are not favorites after this many days. |
+| `KEEP_DESTINATION` | - | Folder favorites are moved to (same path in Scout and Jellyfin). Empty keeps them in place. |
+| `HOUSEKEEPING_TIME` | `04:30` | Time of the nightly housekeeping (HH:MM). |
 | `SCHEDULE_DAY` | `sun` | Weekday of the weekly run. |
 | `SCHEDULE_TIME` | `21:00` | Time of the weekly run (HH:MM). |
 | `PREFETCH_TIME` | `03:30` | Time of the nightly MusicBrainz cache refresh (HH:MM). |

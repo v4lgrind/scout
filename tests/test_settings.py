@@ -199,3 +199,12 @@ def test_prefetch_time_validated_and_defaulted(conn):
 
 def test_invalid_env_prefetch_time_falls_back(conn):
     assert Settings.load(conn, {"PREFETCH_TIME": "99:99"}).get("prefetch_time") == "03:30"
+
+
+def test_choice_setting_accepts_only_its_values(conn):
+    errors = save_settings(conn, Settings.load(conn, {}), {"housekeeping_mode": "maybe"})
+    assert "housekeeping_mode" in errors
+    assert Settings.load(conn, {}).get("housekeeping_mode") == "off"
+
+    assert save_settings(conn, Settings.load(conn, {}), {"housekeeping_mode": "DRY_RUN"}) == {}
+    assert Settings.load(conn, {}).get("housekeeping_mode") == "dry_run"
