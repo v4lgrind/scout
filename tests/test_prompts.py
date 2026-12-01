@@ -94,3 +94,16 @@ def test_replacement_known_mode_allows_same_artist():
     assert "Do not use any of these accepted artists:\nOther" in known
     new = render_replacement(load_prompts(), [rej()], ["Other"], "new")
     assert "Do not reuse any rejected artist or any of these artists (accepted, or rejected in an earlier round):\nOther" in new
+
+
+def test_profile_lists_have_no_duplicates_and_the_hint_skips_favourites():
+    profile = Profile(
+        recent_top=[ArtistCount("AllttA", "a1", 25), ArtistCount("Alltta", "a2", 3), ArtistCount("Logic", None, 23)],
+        alltime_top=[ArtistCount("Logic", None, 9), ArtistCount("Logic", "l2", 2), ArtistCount("Daft Punk", None, 8)],
+        successes=[],
+        excluded=["Logic", "Daft Punk", "Muse", "muse", "Oasis"],
+    )
+    out = render_new(load_prompts(), profile, ["S"])
+    assert "Recent favourites (last 90 days, play count): AllttA (25), Logic (23)\n" in out
+    assert "All-time favourites: Logic, Daft Punk\n" in out
+    assert "(a hint, not a complete list):\nMuse, Oasis\n" in out

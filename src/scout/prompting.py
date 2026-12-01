@@ -5,6 +5,7 @@ from pathlib import Path
 from jinja2 import Environment, StrictUndefined, Template
 
 from scout.models import ArtistCount, Category, Rejection, RejectReason
+from scout.normalize import norm_name
 
 REASON_TEXT: dict[RejectReason, str] = {
     "artist_not_found": "artist not found in MusicBrainz",
@@ -56,14 +57,39 @@ def load_prompts(prompt_dir: Path | None = None) -> Prompts:
     )
 
 
+def _unique(names: list[str], skip: set[str] = frozenset(), limit: int | None = None) -> list[str]:
+    """Names once each (by normalized name, first kept), without those in ``skip``."""
+    out: list[str] = []
+    seen = set(skip)
+    for name in names:
+        key = norm_name(name)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(name)
+            if limit is not None and len(out) >= limit:
+                break
+    return out
+
+
+def _profile_vars(profile: Profile) -> dict[str, str]:
+    """The listener profile, without duplicates: the same artist can be listed under several
+    credits, and the "already knows" hint skips the artists already named as favourites."""
+    counts: dict[str, int] = {}
+    for a in profile.recent_top:
+        counts.setdefault(norm_name(a.name), a.count)
+    recent = _unique([a.name for a in profile.recent_top], limit=_MAX_RECENT)
+    alltime = _unique([a.name for a in profile.alltime_top], limit=_MAX_ALLTIME)
+    shown = {norm_name(n) for n in recent + alltime}
+    return {
+        "recent_top_artists": ", ".join(f"{n} ({counts[norm_name(n)]})" for n in recent),
+        "alltime_top_artists": ", ".join(alltime),
+        "successes": ", ".join(_unique(profile.successes)) or "none yet",
+        "excluded_artists": ", ".join(_unique(profile.excluded, shown)),
+    }
+
+
 def render_new(p: Prompts, profile: Profile, seeds: list[str]) -> str:
-    return p.new_artists.render(
-        recent_top_artists=", ".join(f"{a.name} ({a.count})" for a in profile.recent_top[:_MAX_RECENT]),
-        alltime_top_artists=", ".join(a.name for a in profile.alltime_top[:_MAX_ALLTIME]),
-        successes=", ".join(profile.successes) or "none yet",
-        excluded_artists=", ".join(profile.excluded),
-        seeds=", ".join(seeds),
-    ).rstrip("\n")
+    return p.new_artists.render(**_profile_vars(profile), seeds=", ".join(seeds)).rstrip("\n")
 
 
 def render_known(p: Prompts, artists: list[tuple[str, list[str]]]) -> str:
@@ -95,10 +121,7 @@ def render_replacement(
 def render_more(p: Prompts, profile: Profile, seeds: list[str], proposed: list[str], missing: int) -> str:
     """Ask for more new artists when the quota is not met and nothing is left to replace."""
     return p.more_artists.render(
-        recent_top_artists=", ".join(f"{a.name} ({a.count})" for a in profile.recent_top[:_MAX_RECENT]),
-        alltime_top_artists=", ".join(a.name for a in profile.alltime_top[:_MAX_ALLTIME]),
-        successes=", ".join(profile.successes) or "none yet",
-        excluded_artists=", ".join(profile.excluded),
+        **_profile_vars(profile),
         seeds=", ".join(seeds),
         proposed=", ".join(proposed) or "none",
         missing=missing,
