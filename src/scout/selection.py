@@ -3,6 +3,7 @@
 import logging
 import random
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -21,7 +22,7 @@ from .models import (
 )
 from .musicbrainz import MusicBrainzUnavailable
 from .normalize import norm_name, norm_title
-from .prompting import Profile, Prompts, render_known, render_new, render_replacement
+from .prompting import Profile, Prompts, render_known, render_more, render_new, render_replacement
 from .resolver import lookup_tracks, popular_track, resolve_artist, resolve_title
 from .tools import ScoutTools
 
@@ -31,6 +32,8 @@ MIN_TOTAL = 30  # below this, last week's playlist is kept
 MAX_ROUNDS = 3
 SEEDS_PER_CALL = 5
 MAX_REPLACEMENTS_PER_CALL = 15
+# Seeds per "more artists" request, taken from those that gave the fewest accepted artists.
+TOPUP_SEEDS = 6
 # Each failure already includes ~5 min of retries inside the MusicBrainz client.
 MAX_CONSECUTIVE_MB_FAILURES = 3
 
@@ -165,6 +168,7 @@ class _Selection:
         self.rejections: list[tuple[int, Rejection]] = []
         self.mb_streak = 0
         self.lookup_enabled = True
+        self.topup_used: Counter = Counter()
 
     def under_quota(self, category: Category) -> bool:
         return len(self.accepted[category]) < _QUOTA[category]
@@ -291,7 +295,10 @@ class _Selection:
     def replace(self, pending: dict[Category, list[Rejection]]) -> None:
         for rnd in range(1, MAX_ROUNDS + 1):
             todo = [c for c in _CATEGORIES if self.under_quota(c) and pending[c]]
-            if not todo:
+            # A precise model (e.g. with tools) may propose fewer artists and get none rejected:
+            # with nothing to replace, ask for more instead of stopping short of the quota.
+            topup = self.under_quota("new") and not pending["new"]
+            if not todo and not topup:
                 return
             self.stats.rounds = rnd
             nxt: dict[Category, list[Rejection]] = {"new": [], "known": []}
@@ -300,7 +307,20 @@ class _Selection:
                     names = self.avoid_names(category)
                     user = render_replacement(self.ctx.prompts, chunk, names, category)
                     nxt[category] += self.check(rnd, category, self.ask(user))
+            if topup:
+                nxt["new"] += self.check(rnd, "new", self.ask(self.more_prompt()))
             pending = nxt
+
+    def more_prompt(self) -> str:
+        """Ask for more new artists, from the seeds that gave the fewest so far."""
+        given = Counter(norm_name(a.rec.seed) for a in self.accepted["new"])
+        seeds = sorted(
+            self.ctx.new_seeds, key=lambda s: (given[norm_name(s)] + self.topup_used[norm_name(s)], s)
+        )[:TOPUP_SEEDS]
+        for s in seeds:
+            self.topup_used[norm_name(s)] += 1
+        missing = QUOTA_NEW - len(self.accepted["new"])
+        return render_more(self.ctx.prompts, self.ctx.profile, seeds, self.avoid_names("new"), missing)
 
     def fallback(self) -> None:
         for _, rej in self.rejections:

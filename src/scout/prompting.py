@@ -28,6 +28,7 @@ class Prompts:
     new_artists: Template
     known_artists: Template
     replacement: Template
+    more_artists: Template
 
 
 @dataclass
@@ -51,6 +52,7 @@ def load_prompts(prompt_dir: Path | None = None) -> Prompts:
         new_artists=tpl("new_artists"),
         known_artists=tpl("known_artists"),
         replacement=tpl("replacement"),
+        more_artists=tpl("more_artists"),
     )
 
 
@@ -88,3 +90,16 @@ def render_replacement(
         known_mode=category == "known",
         accepted_artists=", ".join(accepted_artists),
     ).rstrip("\n")
+
+
+def render_more(p: Prompts, profile: Profile, seeds: list[str], proposed: list[str], missing: int) -> str:
+    """Ask for more new artists when the quota is not met and nothing is left to replace."""
+    return p.more_artists.render(
+        recent_top_artists=", ".join(f"{a.name} ({a.count})" for a in profile.recent_top[:_MAX_RECENT]),
+        alltime_top_artists=", ".join(a.name for a in profile.alltime_top[:_MAX_ALLTIME]),
+        successes=", ".join(profile.successes) or "none yet",
+        excluded_artists=", ".join(profile.excluded),
+        seeds=", ".join(seeds),
+        proposed=", ".join(proposed) or "none",
+        missing=missing,
+    )

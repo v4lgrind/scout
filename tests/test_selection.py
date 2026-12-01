@@ -19,7 +19,6 @@ from scout.models import (
 from scout.musicbrainz import ArtistCandidate, MusicBrainzUnavailable, RecordingCandidate
 from scout.prompting import Profile, load_prompts
 from scout.selection import (
-    MIN_TOTAL,
     Exclusions,
     InsufficientTracks,
     SelectionContext,
@@ -513,8 +512,9 @@ def test_a_batch_the_model_fails_twice_is_skipped_and_the_run_goes_on():
     result = select(ctx)
 
     assert result.stats.llm_failed == 1
-    # The 15 lost proposals are not asked again; spare known tracks keep the playlist above MIN_TOTAL.
-    assert MIN_TOTAL <= len(result.tracks) < 50
+    # The lost batch leaves nothing to replace: a "more artists" request fills the gap.
+    assert len(result.tracks) == 50
+    assert by_category(result)["new"] == 40
 
 
 def test_a_server_error_still_aborts_the_run():
@@ -546,3 +546,39 @@ def test_tools_are_offered_and_announced_only_when_enabled():
     assert isinstance(ctx.llm.tools, ScoutTools)
     assert "ONE check_artists call" in ctx.llm.calls[0][0]
     assert result.stats.tool_calls == len(ctx.llm.calls)
+
+
+def is_more(user):
+    return "still needs" in user
+
+
+def test_a_precise_model_proposing_few_artists_is_asked_for_more():
+    """Eval B: one valid artist per seed, nothing rejected, so nothing to replace."""
+    base = script()
+    first = itertools.count(200)
+
+    def respond(system, user):
+        if is_more(user) or "SEEDS: " not in user:
+            return base(system, user)
+        return [valid_new(seed, next(first)) for seed in seeds_of(user)]
+
+    ctx = make_ctx(llm=FakeLLM(respond))
+    result = select(ctx)
+
+    more = [u for _, u in ctx.llm.calls if is_more(u)]
+    assert more, "no 'more artists' request"
+    assert by_category(result)["new"] == 40
+    import re
+
+    assert re.search(r"still needs (\d+) more artists", more[0]).group(1) == "23"
+    assert "Do not repeat any of these artists (already proposed): New 200" in more[0]
+
+
+def test_more_artists_requests_rotate_through_the_seeds():
+    base = script(new=lambda seed, n: valid_new(seed, n) if n < 17 else None)
+    ctx = make_ctx(llm=FakeLLM(base))
+    select(ctx)
+    asked = [seeds_of(u) for _, u in ctx.llm.calls if is_more(u)]
+    assert len(asked) == 3  # one per round, then the rounds run out
+    assert all(len(s) == 6 for s in asked)
+    assert asked[0] != asked[1]  # seeds already asked go to the back of the queue
