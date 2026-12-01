@@ -241,6 +241,10 @@ def test_tools_are_run_then_the_answer_is_asked_under_the_schema():
     }
     assert second["messages"][-2]["tool_calls"][0]["function"]["name"] == "check_artists"
     assert final["response_format"]["type"] == "json_schema" and final["tool_choice"] == "none"
+    assert final["messages"][-2:] == [
+        {"role": "assistant", "content": "All checked."},
+        {"role": "user", "content": "Now give your final answer, using what the checks returned."},
+    ]
 
 
 @respx.mock

@@ -67,6 +67,7 @@ _RESPONSE_FORMAT = {
 }
 # Tool calls allowed in one request before the model is made to answer.
 MAX_TOOL_CALLS = 10
+FINAL_ANSWER = "Now give your final answer, using what the checks returned."
 
 
 class Tools(Protocol):
@@ -144,6 +145,11 @@ class LLMClient:
                     if not calls:
                         if _parses(content):
                             return content  # answered directly, already valid
+                        # Usually "DONE"; a free-form answer is kept so the final call only
+                        # has to put it in shape instead of writing it again.
+                        if content.strip():
+                            messages.append({"role": "assistant", "content": content})
+                        messages.append({"role": "user", "content": FINAL_ANSWER})
                         break
                     messages.append(
                         {
