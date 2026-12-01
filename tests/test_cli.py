@@ -176,3 +176,46 @@ def test_cli_prefetch_prints_counts(env, monkeypatch, capsys):
     lines = dict(line.split(": ", 1) for line in capsys.readouterr().out.strip().splitlines())
     assert list(lines) == ["synced", "artists", "errors", "purged"]
     assert lines["synced"] == "200" and lines["errors"] == "0"
+
+
+def seed_recommendations(path, status="success"):
+    conn = connect(path)
+    migrate(conn)
+    conn.execute("INSERT INTO runs (trigger, started_at, status) VALUES ('manual', 1, ?)", (status,))
+    conn.commit()
+    conn.close()
+
+
+def run_count(path):
+    return connect(path).execute("SELECT count(*) FROM runs").fetchone()[0]
+
+
+def test_cli_reset_without_yes_deletes_nothing(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    seed_recommendations(tmp_path / "app.db")
+
+    assert cli.main(["reset"]) == 1
+
+    assert "--yes" in capsys.readouterr().out
+    assert run_count(tmp_path / "app.db") == 1
+
+
+def test_cli_reset_with_yes_clears_recommendations(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    seed_recommendations(tmp_path / "app.db")
+
+    assert cli.main(["reset", "--yes"]) == 0
+
+    assert "runs: 1" in capsys.readouterr().out
+    assert run_count(tmp_path / "app.db") == 0
+
+
+def test_cli_reset_refuses_while_a_run_is_in_progress(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    seed_recommendations(tmp_path / "app.db", status="running")
+
+    assert cli.main(["reset", "--yes"]) == 1
+
+    assert "in progress" in capsys.readouterr().out
+    conn = connect(tmp_path / "app.db")
+    assert conn.execute("SELECT status FROM runs").fetchone()[0] == "running"

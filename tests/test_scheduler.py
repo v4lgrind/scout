@@ -171,6 +171,16 @@ def test_manual_run_crash_releases_lock(conn, monkeypatch):
     assert h.closed == 1
 
 
+def test_exclusive_runs_only_when_no_run_is_in_progress(conn, monkeypatch):
+    h = Harness(conn, monkeypatch)
+    assert h.runner.exclusive(lambda: "done") == "done"
+    assert not h.runner.is_running()
+    h.runner.lock.acquire()
+    assert h.runner.exclusive(lambda: "done") is None
+    h.runner.lock.release()
+
+
+
 def test_default_now_uses_configured_timezone(conn, monkeypatch):
     h = Harness(conn, monkeypatch, TZ="Asia/Tokyo")
     runner = Runner(h.deps, lambda: h.settings)

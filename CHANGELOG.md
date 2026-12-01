@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- "Start over" in the settings and `scout reset --yes`: forget every recommendation while keeping
+  settings, listening history and the playlist.
+- README: recommended layout with discoveries in their own Jellyfin library.
+
 ### Changed
 
 - README: DeepSeek V4 Pro on OpenRouter is the tested setup; accuracy depends on the chosen model.

@@ -283,3 +283,64 @@ def test_unpublished_run_tracks_page(conn):
 def test_published_run_tracks_page_not_labeled_unpublished(conn):
     run_id = published_run(conn, ts(2026, 11, 15), ["pending"])
     assert t("week.unpublished") not in logged_in_client(conn).get(f"/runs/{run_id}/tracks").text
+
+
+class LockRunner(FakeRunner):
+    def exclusive(self, fn):
+        return None if self.running else fn()
+
+
+def test_reset_clears_recommendations_after_confirmation(conn):
+    published_run(conn, ts(2026, 11, 8), ["success", "failure"])
+    client = logged_in_client(conn, runner=LockRunner())
+    token = csrf(client, "/settings")
+
+    r = client.post("/settings/reset", data={"csrf": token, "confirm": "on"})
+
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM suggestions").fetchone()[0] == 0
+    assert t("reset.done") in client.get("/").text
+
+
+def test_reset_without_confirmation_deletes_nothing(conn):
+    published_run(conn, ts(2026, 11, 8), ["success"])
+    client = logged_in_client(conn, runner=LockRunner())
+    token = csrf(client, "/settings")
+
+    r = client.post("/settings/reset", data={"csrf": token})
+
+    assert r.status_code == 303 and r.headers["location"] == "/settings"
+    assert conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+    assert t("reset.unconfirmed") in client.get("/settings").text
+
+
+def test_reset_refused_while_a_run_is_in_progress(conn):
+    published_run(conn, ts(2026, 11, 8), ["success"])
+    client = logged_in_client(conn, runner=LockRunner(running=True))
+    token = csrf(client, "/settings")
+
+    r = client.post("/settings/reset", data={"csrf": token, "confirm": "on"})
+
+    assert r.status_code == 303 and r.headers["location"] == "/settings"
+    assert conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+    assert t("run.busy") in client.get("/settings").text
+
+
+def test_reset_requires_csrf(conn):
+    published_run(conn, ts(2026, 11, 8), ["success"])
+    client = logged_in_client(conn, runner=LockRunner())
+
+    r = client.post("/settings/reset", data={"confirm": "on"})
+
+    assert r.status_code in (400, 403)
+    assert conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+
+
+def test_settings_page_offers_the_reset(conn):
+    client = logged_in_client(conn, runner=LockRunner())
+
+    page = client.get("/settings").text
+
+    assert 'action="/settings/reset"' in page
+    assert 'name="confirm"' in page and "required" in page

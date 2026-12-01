@@ -16,4 +16,15 @@
   {% endfor %}
   <button type="submit">{{ t("settings.submit") }}</button>
 </form>
+<form method="post" action="/settings/reset" class="stack reset-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    <legend>{{ t("reset.title") }}</legend>
+    <div class="reset">
+    <p>{{ t("reset.explain") }}</p>
+    <label><input type="checkbox" name="confirm" required> {{ t("reset.confirm") }}</label>
+    <button type="submit" class="danger">{{ t("reset.submit") }}</button>
+    </div>
+  </fieldset>
+</form>
 {% endblock %}

@@ -1,4 +1,4 @@
-"""Command line: serve | run | prefetch | eval."""
+"""Command line: serve | run | prefetch | eval | reset."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import uvicorn
 from . import APP_NAME
 from .db import connect, migrate
 from .pipeline import RunResult, build_deps, fail_stale_runs, prefetch, run_generation
+from .reset import reset_recommendations
 from .scheduler import Runner, build_scheduler
 from .settings import Settings
 from .web.app import create_app
@@ -32,6 +33,10 @@ def _parser() -> argparse.ArgumentParser:
     ev = sub.add_parser("eval", help="generate without publishing and print quality rates")
     ev.add_argument("--model", help="LLM model to use instead of the configured one")
     ev.add_argument("--prompts", type=Path, help="prompt template directory to use")
+    reset = sub.add_parser(
+        "reset", help="forget every recommendation (keeps settings, listening history and playlist)"
+    )
+    reset.add_argument("--yes", action="store_true", help="really delete them")
     return parser
 
 
@@ -73,6 +78,22 @@ def _serve(conn: sqlite3.Connection, host: str, port: int) -> int:
     return 0
 
 
+def _reset(conn: sqlite3.Connection, confirmed: bool) -> int:
+    if not confirmed:
+        print(
+            "This deletes every run, suggestion, verdict and exclusion. Settings, listening history "
+            "and the playlist are kept. Run again with --yes to do it."
+        )
+        return 1
+    # Checked before stale runs are cleared: the server may be generating right now.
+    if conn.execute("SELECT 1 FROM runs WHERE status = 'running'").fetchone():
+        print("A run is in progress: wait for it to finish (or restart Scout), then try again.")
+        return 1
+    for key, value in reset_recommendations(conn).items():
+        print(f"{key}: {value}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -82,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     conn = connect(data_dir / "app.db")
     migrate(conn)
+    if args.command == "reset":
+        return _reset(conn, args.yes)
     # Any run still 'running' belongs to a process that no longer exists.
     fail_stale_runs(conn, int(time.time()))
     if args.command == "serve":

@@ -72,6 +72,27 @@ The container starts as root only to create `/data` and give it to the `app` use
 2. Set auto-refresh to **7 days**. The playlist keeps the same MBID and its content is replaced each week, so Explo follows it automatically.
 3. Explo refreshes at 04:00 and its download job is a separate cron that reads the cache. Make the download for this playlist run **after** the 04:00 refresh (for example 05:00), otherwise it downloads last week's content.
 
+## Recommended layout
+
+Keep discoveries out of your main music library, so they do not mix with your albums and can be wiped in one go:
+
+1. Point Explo's downloads at a folder of their own, outside your music library, for example `/srv/discoveries` (not `/srv/music/discoveries`).
+2. In Jellyfin, add it as a separate music library, for example "Discoveries", and set Explo's `LIBRARY_NAME` to that library.
+3. Set `JELLYFIN_EXPLO_PATH` to that folder **as Jellyfin sees it** (its path inside the Jellyfin container), for example `/discoveries/`.
+4. To keep a track you like, move it into your main library: Scout still recognises it there (by MusicBrainz id, or artist and title), so the like counts.
+
+Do not move your existing music to reorganise it: Jellyfin treats moved files as new items and loses their play counts and favorites.
+
+## Starting over
+
+To forget every recommendation (past weeks, verdicts, excluded artists, used seeds), use **Settings → Start over** or:
+
+```sh
+docker compose exec scout scout reset --yes
+```
+
+Settings, listening history and the playlist address are kept, so Explo keeps following the same playlist. Downloaded files are not touched: empty the discoveries folder yourself, then rescan the Jellyfin library.
+
 ## Configuration
 
 Settings can be set in the web UI or with environment variables. Environment variables override the UI (the field is shown locked). Secrets are never shown back in the UI or logs. Apprise tags go in the URL itself (see the Apprise documentation).
@@ -88,7 +109,7 @@ Settings can be set in the web UI or with environment variables. Environment var
 | `JELLYFIN_URL` | - | Jellyfin base URL (optional; enables favorites as a like signal). |
 | `JELLYFIN_API_KEY` | - | Jellyfin API key. **Secret.** |
 | `JELLYFIN_USER` | - | Jellyfin user whose favorites are read. |
-| `JELLYFIN_EXPLO_PATH` | `/music/explo/` | Library folder where Explo downloads land. |
+| `JELLYFIN_EXPLO_PATH` | `/music/explo/` | Folder where Explo downloads land, as Jellyfin sees it (see [Recommended layout](#recommended-layout)). |
 | `SCHEDULE_DAY` | `sun` | Weekday of the weekly run. |
 | `SCHEDULE_TIME` | `21:00` | Time of the weekly run (HH:MM). |
 | `PREFETCH_TIME` | `03:30` | Time of the nightly MusicBrainz cache refresh (HH:MM). |

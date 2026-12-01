@@ -129,3 +129,9 @@ th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(
 .stages [data-state="done"]::marker { content: "✓ "; }
 .stages [data-state="failed"] { color: var(--error); }
 .run-now { margin-bottom: 1rem; }
+
+.reset { display: flex; flex-direction: column; gap: 0.75rem; }
+.reset p { margin: 0; }
+.reset label { display: flex; gap: 0.5rem; align-items: center; }
+button.danger { background: var(--error); border-color: var(--error); color: var(--accent-fg); }
+.reset-form { margin-top: 2.5rem; }

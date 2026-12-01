@@ -46,6 +46,13 @@
   "settings.error.tz": "Must be a time zone name such as Europe/Paris.",
   "settings.error.schedule": "The new schedule could not be applied: check the day, time and timezone.",
 
+  "reset.title": "Start over",
+  "reset.explain": "Forget every recommendation: past weeks, verdicts, excluded artists and used seeds. Your settings, listening history and playlist address are kept; the next run publishes to the same playlist. Downloaded files are not touched: empty your discoveries folder yourself.",
+  "reset.confirm": "I understand this cannot be undone",
+  "reset.submit": "Reset recommendations",
+  "reset.done": "All recommendations were reset.",
+  "reset.unconfirmed": "Tick the confirmation box to reset the recommendations.",
+
   "group.listenbrainz": "ListenBrainz",
   "group.llm": "LLM",
   "group.jellyfin": "Jellyfin",

@@ -16,6 +16,7 @@ from starlette.responses import Response
 from ..i18n import t
 from ..listenbrainz import ListenBrainzClient
 from ..llm import LLMClient, LLMError
+from ..reset import reset_recommendations
 from ..scheduler import reschedule
 from ..settings import FIELD_BY_KEY, FIELDS, Settings, keeps_llm_key, save_settings
 from . import load_settings, render
@@ -283,3 +284,23 @@ def settings_submit(request: Request, form: CsrfForm) -> Response:
 
     values = {k: updates[k] for k in rejected}
     return _render_settings(request, after, values, errors, saved=not errors)
+
+
+@router.post("/settings/reset")
+def settings_reset(request: Request, form: CsrfForm) -> Response:
+    """Forget every recommendation (runs, suggestions, verdicts, exclusions); keep the rest."""
+    if form.get("confirm") != "on":
+        request.session["flash"] = t("reset.unconfirmed")
+        return _redirect("/settings")
+    conn = request.app.state.conn
+    runner = request.app.state.runner
+    counts = (
+        reset_recommendations(conn) if runner is None
+        else runner.exclusive(lambda: reset_recommendations(conn))
+    )
+    if counts is None:
+        request.session["flash"] = t("run.busy")
+        return _redirect("/settings")
+    logger.info("Recommendations reset: %s", counts)
+    request.session["flash"] = t("reset.done")
+    return _redirect("/")

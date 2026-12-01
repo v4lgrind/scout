@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from typing import TypeVar
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -17,6 +18,7 @@ from .pipeline import Deps, RunResult, create_run, prefetch, run_generation
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 WEEKLY_JOB = "weekly"
 NIGHTLY_JOB = "nightly"
@@ -66,6 +68,15 @@ class Runner:
 
     def is_running(self) -> bool:
         return self.lock.locked()
+
+    def exclusive(self, fn: Callable[[], T]) -> T | None:
+        """Call ``fn`` while holding the run lock; return None without calling it if a run is in progress."""
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            return fn()
+        finally:
+            self.lock.release()
 
     def run_manual(self) -> int | None:
         if not self.lock.acquire(blocking=False):
