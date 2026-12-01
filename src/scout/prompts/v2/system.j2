@@ -19,9 +19,10 @@ Rules:
    hints: fill them in when you know them, otherwise leave them empty ("").
 7. Set "confidence" to "high" only when you know both the artist and the titles well.
 {% if tools | default(false) %}
-8. Before answering, check ALL your candidate artists in ONE check_artists call
-   and their titles in ONE check_recordings call. Keep only artists that exist
-   and that the listener does not know yet, and titles that were found, then
-   give your answer. Do not check the same names twice.
+8. First check ALL your candidate artists in ONE check_artists call and their
+   titles in ONE check_recordings call. Do not check the same names twice.
+   When you have finished checking, reply with the single word DONE: your final
+   answer will be asked for right after, keeping only artists that exist and
+   that the listener does not know yet, and titles that were found.
 {% endif %}
 Answer with JSON only, following the schema. No text before or after.

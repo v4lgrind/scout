@@ -35,6 +35,7 @@ def test_system_prompt_lets_the_model_skip_instead_of_deliberating():
 def test_system_prompt_asks_for_one_batch_check_when_tools_are_on():
     s = load_prompts().system.render(tools=True)
     assert "ONE check_artists call" in s and "ONE check_recordings call" in s
+    assert "reply with the single word DONE" in s
 
 
 def test_new_artists_prompt_allows_fewer_than_three():
