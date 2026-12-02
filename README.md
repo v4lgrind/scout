@@ -25,11 +25,11 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs a
 
 ## Screenshots
 
-**History**: each weekly playlist with its success rate, the recent runs, and a button to run now.
+**History**: each weekly playlist with its success rate, when the next one comes, and a button to run now. Evaluation runs are hidden behind a link.
 
 ![History page](docs/screenshots/history.png)
 
-**Weekly playlist**: every track with the reason the LLM gave, the artist it started from, and whether you kept it.
+**Weekly playlist**: new artists and artists you know, each track with the reason the LLM gave, the artist it started from, its verdict and whether it reached Jellyfin. Titles Scout picked itself are marked.
 
 ![Weekly playlist page](docs/screenshots/week.png)
 
@@ -37,16 +37,18 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs a
 
 ![Setup wizard](docs/screenshots/setup.png)
 
-**Settings**: everything can be changed later; secrets are never shown back.
+**Settings**: five tabs (General, LLM, Library, Notifications, Maintenance); secrets are never shown back. The interface is in English or French.
 
-![Settings page](docs/screenshots/settings.png)
+![Settings, General tab](docs/screenshots/settings.png)
+
+![Settings, LLM tab](docs/screenshots/settings-llm.png)
 
 ## Requirements
 
 - A music server (Jellyfin, Navidrome, Plex…) that sends what you play to ListenBrainz: Scout learns your taste from that history. With Jellyfin, install the ListenBrainz plugin (Dashboard → Plugins → Catalog) and enter your ListenBrainz token in it.
 - A ListenBrainz account and [user token](https://listenbrainz.org/settings/).
 - An OpenAI-compatible LLM API, cloud or local (see [Choosing a model](#choosing-a-model)).
-- Optional: Jellyfin (favorites as a like signal, housekeeping), Apprise URLs for notifications.
+- Optional: Jellyfin (favorites as a like signal, housekeeping), a webhook or another service for notifications.
 - [Explo](https://github.com/LumePart/Explo), to download the tracks into your library. It is included in the example compose file. Without it the playlist still works on ListenBrainz, but Scout cannot tell which tracks reached your library, so it learns only from re-listens.
 
 ## Install
@@ -77,7 +79,7 @@ Scout alone: keep only the `scout` service. Its container starts as root only to
 
 ## First run
 
-1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then complete what `.env` did not set (LLM, optionally Jellyfin and Apprise).
+1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then complete what `.env` did not set (LLM, optionally Jellyfin and notifications).
 2. Click **Run now** to generate the first playlist (5 to 20 minutes). The public playlist is created on the first run.
 3. Copy the playlist URL shown in the page header.
 
@@ -123,21 +125,61 @@ docker compose exec scout scout reset --yes
 
 Settings, listening history and the playlist address are kept, so Explo keeps following the same playlist. In the web UI you can also tick **Also delete the downloaded files that are not favorites**; otherwise empty the discoveries folder yourself, then rescan the Jellyfin library.
 
+## Notifications
+
+Scout can tell you when a run fails, when the playlist had to be recreated (re-import it in Explo) and, if you want, when each playlist is published.
+
+- **Webhook** (`WEBHOOK_URL`): Scout sends a JSON `POST` you can plug into n8n, Home Assistant, a chat bot…
+
+  ```json
+  {"event": "playlist_published", "title": "Discovery playlist ready",
+   "message": "50 tracks published: https://listenbrainz.org/playlist/…",
+   "playlist_url": "https://listenbrainz.org/playlist/…", "tracks": 50, "week": "2026-W49"}
+  ```
+
+  `event` is one of `playlist_published`, `playlist_recreated`, `run_failed`, `housekeeping_error`.
+- **Other services** (`NOTIFY_URLS`): ntfy, Discord, Gotify, Telegram, e-mail and about 100 more, written as URLs such as `ntfy://topic` or `discord://webhook_id/token`. The formats are those of [Apprise](https://github.com/caronc/apprise/wiki); separate several URLs with spaces.
+
 ## Configuration
 
-Settings can be set in the web UI or with environment variables. Environment variables override the UI (the field is shown locked). Secrets are never shown back in the UI or logs. Apprise tags go in the URL itself (see the Apprise documentation).
+Settings can be set in the web UI (Settings, in five tabs) or with environment variables. Environment variables override the UI (the field is shown locked). Secrets are never shown back in the UI or logs.
+
+**General**
 
 | Environment variable | Default | Description |
 |---|---|---|
 | `LISTENBRAINZ_USER` | - | ListenBrainz username (required). |
 | `LISTENBRAINZ_TOKEN` | - | ListenBrainz user token, used to write the playlist (required). **Secret.** |
+| `PLAYLIST_TITLE` | `Weekly Discovery` | Title of the public playlist. |
+| `PLAYLIST_DESCRIPTION` | `Weekly discovery playlist generated by Scout.` | Description of the public playlist. |
+| `NEW_TRACKS` | `40` | Tracks from new artists per playlist (0 to 100). |
+| `KNOWN_TRACKS` | `10` | Unplayed tracks from artists you know (0 to 50). A playlist is published from 60 % of the total. |
+| `SCHEDULE_DAY` | `sun` | Weekday of the weekly run. |
+| `SCHEDULE_TIME` | `21:00` | Time of the weekly run (HH:MM). |
+| `TZ` | `Europe/Paris` | Time zone for the schedule. |
+| `EXPLO_FETCH_DAY` | `mon` | Weekday of Explo's refresh job; tracks not yet fetched by then count as replaceable. |
+| `EXPLO_FETCH_TIME` | `04:00` | Time of Explo's refresh job (HH:MM). |
+| `AUTH_DISABLED` | `false` | Disable the web login (only behind a trusted reverse proxy). |
+| `AUTH_USERNAME` | `admin` | Web UI username. |
+| `AUTH_PASSWORD` | - | Web UI password. Environment only, cannot be set from the UI. **Secret.** |
+| `UI_LANGUAGE` | `auto` | `auto` (browser language), `en` or `fr`. |
+
+**LLM**
+
+| Environment variable | Default | Description |
+|---|---|---|
 | `LLM_BASE_URL` | `http://ollama:11434/v1` | OpenAI-compatible API base URL (required). |
 | `LLM_API_KEY` | - | API key for the LLM server, if it needs one. **Secret.** |
 | `LLM_MODEL` | - | Model name to ask for (required). |
+| `LLM_TOOLS` | `false` | Let the model check its candidates before answering (function calling): one batch call checks whether artists exist on MusicBrainz and whether you already know them, another checks titles. The server must support tools. |
 | `LLM_TEMPERATURE` | `0.5` | Sampling temperature. |
 | `LLM_STREAM` | `true` | Stream LLM responses. Keeps reverse proxies such as Cloudflare (100 s limit) from cutting long generations; set `false` if your server does not support streaming. |
-| `LLM_TOOLS` | `false` | Let the model check its candidates before answering (function calling): one batch call checks whether artists exist on MusicBrainz and whether you already know them, another checks titles. The server must support tools. |
-| `LLM_EXTRA_BODY` | - | JSON object added to every LLM request, for server-specific options. For example `{"chat_template_kwargs": {"enable_thinking": false}}` turns off the thinking of models such as Gemma or Qwen on llama.cpp, which makes them about 4 times faster here. |
+| `LLM_EXTRA_BODY` | - | JSON object added to every LLM request, for server-specific options. For example `{"chat_template_kwargs": {"enable_thinking": false}}` turns off the thinking of models such as Gemma or Qwen on llama.cpp. |
+
+**Library**
+
+| Environment variable | Default | Description |
+|---|---|---|
 | `JELLYFIN_URL` | - | Jellyfin base URL (optional; enables favorites as a like signal). |
 | `JELLYFIN_API_KEY` | - | Jellyfin API key. **Secret.** |
 | `JELLYFIN_USER` | - | Jellyfin user whose favorites are read. |
@@ -146,33 +188,41 @@ Settings can be set in the web UI or with environment variables. Environment var
 | `HOUSEKEEPING_DAYS` | `30` | Delete downloads that are not favorites after this many days. |
 | `KEEP_DESTINATION` | - | Folder favorites are moved to (same path in Scout and Jellyfin). Empty keeps them in place. |
 | `HOUSEKEEPING_TIME` | `04:30` | Time of the nightly housekeeping (HH:MM). |
-| `SCHEDULE_DAY` | `sun` | Weekday of the weekly run. |
-| `SCHEDULE_TIME` | `21:00` | Time of the weekly run (HH:MM). |
+
+**Notifications**
+
+| Environment variable | Default | Description |
+|---|---|---|
+| `WEBHOOK_URL` | - | URL that receives a JSON `POST` for each notification (see [Notifications](#notifications)). **Secret.** |
+| `NOTIFY_URLS` | - | Other services (ntfy, Discord, Gotify…), as Apprise URLs separated by spaces. **Secret.** |
+| `NOTIFY_ON_SUCCESS` | `false` | Also notify when a playlist is published. |
+
+**Maintenance**
+
+| Environment variable | Default | Description |
+|---|---|---|
 | `PREFETCH_TIME` | `03:30` | Time of the nightly MusicBrainz cache refresh (HH:MM). |
-| `TZ` | `Europe/Paris` | Time zone for the schedule. |
 | `RETRY_COUNT` | `6` | Maximum retries after a failed run. |
 | `RETRY_INTERVAL_MINUTES` | `60` | Minutes between retries. |
-| `EXPLO_FETCH_DAY` | `mon` | Weekday of Explo's refresh job; tracks not yet fetched by then count as replaceable. |
-| `EXPLO_FETCH_TIME` | `04:00` | Time of Explo's refresh job (HH:MM). |
-| `NEW_TRACKS` | `40` | Tracks from new artists per playlist (0 to 100). |
-| `KNOWN_TRACKS` | `10` | Unplayed tracks from artists you know (0 to 50). A playlist is published from 60 % of the total. |
-| `PLAYLIST_TITLE` | `Weekly Discovery` | Title of the public playlist. |
-| `PLAYLIST_DESCRIPTION` | `Weekly discovery playlist generated by Scout.` | Description of the public playlist. |
-| `NOTIFY_URLS` | - | Apprise URL(s). Put Apprise tags in the URL itself. **Secret.** |
-| `NOTIFY_ON_SUCCESS` | `false` | Also notify on success, with the weekly summary. |
-| `AUTH_DISABLED` | `false` | Disable the web login (only behind a trusted reverse proxy). |
-| `AUTH_USERNAME` | `admin` | Web UI username. |
-| `AUTH_PASSWORD` | - | Web UI password. Environment only, cannot be set from the UI. **Secret.** |
 
 ## Choosing a model
 
-The tested setup is **DeepSeek V4 Pro on [OpenRouter](https://openrouter.ai)** (`LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=deepseek/deepseek-v4-pro`): a weekly run takes 5 to 20 minutes and about 35 to 50 % of its suggestions pass validation, the rest being replaced automatically.
+Any OpenAI-compatible server works, local (Ollama, llama.cpp…) or cloud. How accurate the suggestions are depends on the model you choose: every title is checked, and invented tracks are replaced or dropped. Two setups are tested:
 
-Any OpenAI-compatible server works, local (Ollama, llama.cpp…) or cloud. How accurate the suggestions are depends on the model you choose: every title is checked, and invented tracks are replaced or dropped.
+| Setup | Settings | Result on one real history |
+|---|---|---|
+| **Cloud: DeepSeek V4 Pro on [OpenRouter](https://openrouter.ai)** | `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=deepseek/deepseek-v4-pro` | 50 tracks in 20 to 30 min, about 40 % of the suggestions kept |
+| **Local: Gemma 4 31B on llama.cpp** | `LLM_TOOLS=true`, `LLM_EXTRA_BODY={"chat_template_kwargs": {"enable_thinking": false}}` | 50 tracks in 13 min, 55 % kept, no invented or already known artist |
 
-Thinking models that hesitate about an artist can loop in their reasoning. Scout skips a request the model fails twice, and with `LLM_TOOLS=true` the model can check its candidates instead of guessing.
+On the same server, Qwen 3.8 27B and Inkling 2 mini also finished with tools, but Scout had to pick most of their titles itself (36 and 28 of 50), and Inkling ignored the option that turns thinking off.
 
-Compare candidates on your own history with the eval command, which generates a playlist without publishing it and prints quality rates (valid rate, rejections, fallbacks). Results vary from run to run because seed artists are drawn at random: compare at least 3 runs per model.
+Tips for local models:
+
+- **Turn thinking off** with `LLM_EXTRA_BODY` if the model supports it: the task is recall, not reasoning. It made Gemma 4 times faster with the same precision, and thinking models that hesitate about an artist can loop in their reasoning.
+- **Turn tools on** (`LLM_TOOLS=true`) if the server supports function calling: the model checks its candidates in batches instead of guessing, so almost nothing is rejected.
+- A request the model fails twice is skipped; the run goes on with the others.
+
+Compare candidates on your own history with the eval command, which generates a playlist without publishing it and prints quality rates (valid rate, rejections, fallbacks, tool calls). Results vary from run to run because seed artists are drawn at random: compare several runs per model.
 
 ```sh
 scout eval --model <name>

@@ -34,6 +34,8 @@ services:
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
       - JELLYFIN_USER=${JELLYFIN_USER}
       - JELLYFIN_EXPLO_PATH=${DISCOVERIES_PATH}/
+      - WEBHOOK_URL=${WEBHOOK_URL}
+      - NOTIFY_URLS=${NOTIFY_URLS}
       # Every other setting (schedule, playlist title, notifications, housekeeping...) can be set
       # in the web UI or here; see the README, "Configuration".
     # depends_on:
