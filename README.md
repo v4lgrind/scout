@@ -25,6 +25,8 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs a
 
 ## Screenshots
 
+A warm, plain interface in English or French, light or dark following your system.
+
 **History**: each weekly playlist with its success rate, when the next one comes, and a button to run now. Evaluation runs are hidden behind a link.
 
 ![History page](docs/screenshots/history.png)
@@ -32,6 +34,8 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs a
 **Weekly playlist**: new artists and artists you know, each track with the reason the LLM gave, the artist it started from, its verdict and whether it reached Jellyfin. Titles Scout picked itself are marked.
 
 ![Weekly playlist page](docs/screenshots/week.png)
+
+![Weekly playlist page, dark theme](docs/screenshots/week-dark.png)
 
 **First-time setup**: password, ListenBrainz account and LLM server; Jellyfin and notifications are optional.
 
