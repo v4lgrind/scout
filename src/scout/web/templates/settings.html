@@ -11,7 +11,7 @@
 {% if saved %}<p class="notice" role="status">{{ t("settings.saved") }}</p>{% endif %}
 {% if errors %}<p class="error" role="alert">{{ t("settings.error.summary") }}</p>{% endif %}
 {% if errors.schedule %}<p class="error">{{ errors.schedule }}</p>{% endif %}
-{% if tab == "notifications" %}<p>{{ t("notify.intro") }}</p>{% endif %}
+{% if tab == "notifications" %}<p class="intro">{{ t("notify.intro") }}</p>{% endif %}
 <form method="post" action="/settings/{{ tab }}" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% for group, fields in groups %}

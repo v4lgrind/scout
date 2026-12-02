@@ -257,4 +257,4 @@ uv run pytest
 
 ## License
 
-MIT
+MIT. The interface uses the Nunito Sans font, under the SIL Open Font License 1.1 (`src/scout/web/static/fonts/NunitoSans-OFL.txt`).

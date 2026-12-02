@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- New look: warm light and dark theme with the Nunito Sans font (served locally), orange kept for buttons, cards, pill tabs and coloured verdict pills.
 - README: notifications, settings by tab, two tested model setups (DeepSeek on OpenRouter, Gemma 4 31B on llama.cpp) and new screenshots.
 - When Scout picks a title itself (fallback), it skips remixes, live and other alternate versions.
 - Titles match with or without their bracketed part; prompt lists have no duplicate artists.
