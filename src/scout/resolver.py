@@ -8,7 +8,7 @@ from collections.abc import Callable
 from .listenbrainz import ListenBrainzClient, ListenBrainzError, LookupMatch
 from .models import ResolvedArtist, TitleHint, Track
 from .musicbrainz import MusicBrainzClient
-from .normalize import norm_name, norm_title, same_title
+from .normalize import is_variant, norm_name, norm_title, same_title
 
 logger = logging.getLogger(__name__)
 
@@ -89,13 +89,16 @@ def popular_track(
     except ListenBrainzError:
         popular = []
     for p in popular:
+        # Scout picks this title itself: never a remix or a live version.
+        if is_variant(p.title):
+            continue
         if p.recording_mbid not in exclude_mbids and norm_title(p.title) not in exclude_titles:
             return Track(artist.mbid, artist.name, p.recording_mbid, p.title)
 
     groups: dict[str, list] = defaultdict(list)  # insertion order = first seen
     for r in mb.browse_recordings(artist.mbid):
         n = norm_title(r.title)
-        if n not in exclude_titles and r.mbid not in exclude_mbids:
+        if not is_variant(r.title) and n not in exclude_titles and r.mbid not in exclude_mbids:
             groups[n].append(r)
     if not groups:
         return None

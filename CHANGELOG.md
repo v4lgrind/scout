@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- When Scout picks a title itself (fallback), it skips remixes, live and other alternate versions.
 - Titles match with or without their bracketed part; prompt lists have no duplicate artists.
 - A playlist is published from 30 valid tracks (was 40).
 - Prompt v2 (default): up to 3 artists per seed, drop an artist rather than deliberate, optional

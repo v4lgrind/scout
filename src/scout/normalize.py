@@ -52,3 +52,22 @@ def same_title(a: str, b: str) -> bool:
         return True
     full_a, full_b = _clean(_fold(a)), _clean(_fold(b))
     return full_a != "" and full_a == full_b
+
+
+# A bracketed part or a " - " suffix naming another version of the song.
+_VARIANT = re.compile(
+    r"\b(remix|rmx|rework|bootleg|live|acoustic|unplugged|instrumental|karaoke|a ?cappella|acapella"
+    r"|demo|cover|sped up|slowed|nightcore|reverb)\b"
+    r"|\b(?<!original )(club|extended|dub) mix\b"
+)
+
+
+def is_variant(title: str) -> bool:
+    """Whether a title names a remix, live or other alternate version ("Song (X Remix)",
+    "Song - Live"), not the original. "Original Mix", remasters and radio edits are originals."""
+    parts = re.findall(r"\(([^)]*)\)|\[([^\]]*)\]", title)
+    tails = [a or b for a, b in parts]
+    m = _LAST_DASH.fullmatch(title)
+    if m:
+        tails.append(m.group(2))
+    return any(_VARIANT.search(_fold(tail)) for tail in tails)

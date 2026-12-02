@@ -74,3 +74,14 @@ def test_same_title_accepts_a_bracketed_part_written_without_brackets():
     assert same_title("What’s up, people?!", "What's Up, People⁈")
     assert not same_title("21st Century (Digital Boy)", "Digital Boy")
     assert not same_title("", "")
+
+
+def test_is_variant_spots_remixes_and_live_versions_but_not_the_original():
+    from scout.normalize import is_variant
+
+    for title in ("Fair Chance (Floating Points remix)", "Acid Rain (Skeler Remix)", "Song - Live at Wembley",
+                  "Song [Acoustic]", "Song (Instrumental)", "Song (sped up)", "Song (Demo)", "Song - RMX"):
+        assert is_variant(title), title
+    for title in ("Grey (Original Mix)", "21st Century (Digital Boy)", "Remix Your Life", "Live Forever",
+                  "Song (Radio Edit)", "Song - 2011 Remaster"):
+        assert not is_variant(title), title

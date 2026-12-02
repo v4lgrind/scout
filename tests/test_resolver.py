@@ -214,3 +214,24 @@ def test_lookup_confirms_a_title_whose_brackets_were_dropped():
 
     match = LookupMatch(("br",), "Bad Religion", "r1", "21st Century (Digital Boy)")
     assert _confirms(match, "Bad Religion", "21st Century Digital Boy")
+
+
+def test_popular_track_skips_remixes_and_live_versions():
+    remix = PopularRecording("rr", "Fair Chance (Floating Points remix)", 50)
+    live = PopularRecording("rl", "Fair Chance - Live", 40)
+    original = PopularRecording("ro", "Them Changes", 10)
+    lb = FakeLB(popular={"a1": [remix, live, original]})
+    track = popular_track(lb, FakeMB(), ART, set(), set())
+    assert track is not None and track.recording_mbid == "ro"
+
+
+def test_browse_fallback_skips_variants_too():
+    from scout.musicbrainz import RecordingCandidate
+
+    mb = FakeMB(browse={"a1": [
+        RecordingCandidate("m1", "Hit (Club Remix)", 100, ("a1",), ()),
+        RecordingCandidate("m2", "Hit (Club Remix)", 100, ("a1",), ()),
+        RecordingCandidate("m3", "Hit", 100, ("a1",), ()),
+    ]})
+    track = popular_track(FakeLB(), mb, ART, set(), set())
+    assert track is not None and track.recording_mbid == "m3"
