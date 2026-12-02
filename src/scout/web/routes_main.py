@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from starlette.responses import Response
 
 from ..i18n import t
+from ..scheduler import next_weekly_run
+from ..settings import Settings
 from . import load_settings, queries, render, templates
 from .auth import CsrfForm
 
@@ -34,12 +38,21 @@ def stage_states(status: str, stage: str | None) -> list[tuple[str, str]]:
     return states
 
 
+def _next_run(settings: Settings) -> str:
+    tz = queries.zone(str(settings.get("timezone")))
+    when = next_weekly_run(settings, datetime.now(tz))
+    if when is None:
+        return ""
+    return f"{t('weekday.' + str(when.weekday()))} {when.strftime(queries.TIME_FORMAT)}"
+
+
 @router.get("/")
-def history(request: Request) -> Response:
-    tz = _tz(request)
+def history(request: Request, evals: bool = False) -> Response:
+    settings = load_settings(request)
+    tz = str(settings.get("timezone"))
     conn = request.app.state.conn
     weeks = queries.list_weeks(conn, tz)
-    runs = queries.recent_runs(conn)
+    runs = queries.recent_runs(conn, include_evals=evals)
     return render(
         request,
         "history.html",
@@ -47,6 +60,9 @@ def history(request: Request) -> Response:
         published=[queries.format_time(w.published_at, tz) for w in weeks],
         runs=runs,
         started=[queries.format_time(r.started_at, tz) for r in runs],
+        next_run=_next_run(settings),
+        show_evals=evals,
+        eval_count=queries.eval_count(conn),
     )
 
 
@@ -70,13 +86,17 @@ def week(request: Request, run_id: int) -> Response:
     published = conn.execute(
         "SELECT MIN(published_at) AS p FROM suggestions WHERE run_id = ?", (run_id,)
     ).fetchone()["p"]
+    tracks = queries.week_detail(conn, run_id, tz)
+    settings = load_settings(request)
     return render(
         request,
         "week.html",
         run_id=run_id,
         week=label,
         published_at=queries.format_time(published, tz),
-        tracks=queries.week_detail(conn, run_id),
+        sections=[(c, [tr for tr in tracks if tr.category == c]) for c in ("new", "known")],
+        tracks=tracks,
+        library=settings.library_configured(),
         rejections=queries.rejection_counts(conn, run_id),
         valid_rate=stats.get("valid_rate"),
     )

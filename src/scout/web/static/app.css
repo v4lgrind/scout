@@ -146,3 +146,9 @@ button.danger { background: var(--error); border-color: var(--error); color: var
 .housekeeping h2 { font-size: 1rem; margin: 0; }
 .housekeeping p, .housekeeping ul { margin: 0; }
 .housekeeping li { overflow-wrap: anywhere; }
+.summary { margin: 0 0 1rem; }
+.legend { margin-bottom: 1rem; }
+.jf { margin-left: 0.25rem; font-size: 0.9em; }
+.jf-in { color: var(--ok); }
+.jf-never { color: var(--error); }
+.jf-wait { color: var(--muted, inherit); opacity: 0.7; }

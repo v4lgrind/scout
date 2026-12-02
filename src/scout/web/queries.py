@@ -9,6 +9,8 @@ from datetime import UTC, datetime, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ..learning import VERDICT_WINDOW
+
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 RECENT_RUNS = 20
 
@@ -49,6 +51,9 @@ class SuggestionRow:
     verdict_signal: str | None
     liked: bool
     recording_mbid: str
+    published_at: int | None
+    seen: bool  # observed in the library (Explo folder or favorites)
+    verdict_due: str | None  # date of the verdict for a published, pending track
 
 
 def zone(tz: str) -> tzinfo:
@@ -97,14 +102,16 @@ def list_weeks(conn: sqlite3.Connection, tz: str) -> list[WeekSummary]:
     return weeks
 
 
-def recent_runs(conn: sqlite3.Connection, limit: int = RECENT_RUNS) -> list[RunSummary]:
-    """The latest runs of any trigger and status, latest first."""
+def recent_runs(
+    conn: sqlite3.Connection, limit: int = RECENT_RUNS, include_evals: bool = False
+) -> list[RunSummary]:
+    """The latest runs of any status, latest first; evaluations only when asked."""
     rows = conn.execute(
         "SELECT r.id, r.trigger, r.status, r.started_at, r.stats, "
         "EXISTS (SELECT 1 FROM suggestions WHERE run_id = r.id) "
         "OR EXISTS (SELECT 1 FROM rejections WHERE run_id = r.id) AS has_details "
-        "FROM runs r ORDER BY r.started_at DESC, r.id DESC LIMIT ?",
-        (limit,),
+        "FROM runs r WHERE ? OR r.trigger != 'eval' ORDER BY r.started_at DESC, r.id DESC LIMIT ?",
+        (include_evals, limit),
     ).fetchall()
     runs = []
     for r in rows:
@@ -133,7 +140,7 @@ def run_week(conn: sqlite3.Connection, run_id: int, tz: str) -> str | None:
     return iso_week(row["ts"], tz) if row else None
 
 
-def week_detail(conn: sqlite3.Connection, run_id: int) -> list[SuggestionRow]:
+def week_detail(conn: sqlite3.Connection, run_id: int, tz: str = "UTC") -> list[SuggestionRow]:
     rows = conn.execute("SELECT * FROM suggestions WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
     return [
         SuggestionRow(
@@ -148,6 +155,11 @@ def week_detail(conn: sqlite3.Connection, run_id: int) -> list[SuggestionRow]:
             verdict_signal=r["verdict_signal"],
             liked=r["liked_at"] is not None,
             recording_mbid=r["recording_mbid"],
+            published_at=r["published_at"],
+            seen=r["seen_at"] is not None,
+            verdict_due=(
+                format_time(r["published_at"] + VERDICT_WINDOW, tz)[:10] if r["published_at"] else None
+            ),
         )
         for r in rows
     ]
@@ -188,3 +200,7 @@ def run_status(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
         "warnings": _json(row["warnings"], []),
         "stats": _json(row["stats"], {}),
     }
+
+
+def eval_count(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT COUNT(*) FROM runs WHERE trigger = 'eval'").fetchone()[0]

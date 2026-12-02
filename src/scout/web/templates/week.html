@@ -5,23 +5,34 @@
 <p class="hint"><a href="/">{{ t("week.back") }}</a>{% if published_at %} · {{ t("history.published") }}: {{ published_at }}{% endif %}</p>
 {% if tracks and not published_at %}<p class="hint">{{ t("week.unpublished") }}</p>{% endif %}
 {% if tracks %}
+<p class="hint legend">{{ t("week.legend") }}</p>
+{% for category, items in sections if items %}
+<h2>{{ t("week.section." ~ category) }} <span class="hint">({{ items | length }})</span></h2>
 <ul class="tracks">
-  {% for tr in tracks %}
+  {% for tr in items %}
   <li>
     <p class="track-head">
       <strong>{{ tr.artist_name }}</strong> — {{ tr.title }}
       {% if tr.liked %}<span class="liked" role="img" aria-label="{{ t("track.liked") }}">❤</span>{% endif %}
       <span class="badge badge-{{ tr.verdict }}">{{ t("verdict." ~ tr.verdict) }}</span>
+      {% if library and published_at %}
+        {% if tr.seen %}<span class="jf jf-in" title="{{ t("jellyfin.in") }}" aria-label="{{ t("jellyfin.in") }}">✔</span>
+        {% elif tr.verdict == "void" %}<span class="jf jf-never" title="{{ t("jellyfin.never") }}" aria-label="{{ t("jellyfin.never") }}">✖</span>
+        {% else %}<span class="jf jf-wait" title="{{ t("jellyfin.wait") }}" aria-label="{{ t("jellyfin.wait") }}">…</span>{% endif %}
+      {% endif %}
     </p>
     <p>{{ tr.reason }}</p>
     <p class="hint">
-      {{ t("category." ~ tr.category) }} · {{ tr.seed }}
+      {{ t("track.from_seed", seed=tr.seed) }}
+      {% if tr.source == "fallback" %} · {{ t("track.fallback") }}{% endif %}
+      {% if tr.verdict == "pending" and tr.verdict_due %} · {{ t("track.verdict_on", date=tr.verdict_due) }}{% endif %}
       {% if tr.verdict_signal %} · {{ t("signal." ~ tr.verdict_signal) }}{% endif %}
       · <a href="https://musicbrainz.org/recording/{{ tr.recording_mbid }}" rel="noopener">{{ t("track.musicbrainz") }}</a>
     </p>
   </li>
   {% endfor %}
 </ul>
+{% endfor %}
 {% else %}
 <p>{{ t("week.no_tracks") }}</p>
 {% endif %}

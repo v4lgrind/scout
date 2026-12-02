@@ -274,6 +274,14 @@ def _housekeeping_trigger(settings: Settings) -> CronTrigger:
     )
 
 
+def next_weekly_run(settings: Settings, now: datetime) -> datetime | None:
+    """When the weekly run fires next (None if the schedule settings are invalid)."""
+    try:
+        return _weekly_trigger(settings).get_next_fire_time(None, now)
+    except (ValueError, KeyError):
+        return None
+
+
 def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone=ZoneInfo(str(settings.get("timezone"))))
     scheduler.add_job(

@@ -2,6 +2,10 @@
 {% block title %}{{ t("history.title") }}{% endblock %}
 {% block content %}
 <h1>{{ t("history.title") }}</h1>
+<p class="summary">
+  {% if next_run %}{{ t("history.next_run", when=next_run) }}{% endif %}
+  {% if playlist_url %}{% if next_run %} · {% endif %}<a href="{{ playlist_url }}" rel="noopener">{{ t("history.playlist_link") }}</a>{% endif %}
+</p>
 <form method="post" action="/run" class="run-now">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button type="submit">{{ t("run.now") }}</button>
@@ -37,9 +41,16 @@
   <p>{{ t("history.empty_explo") }}</p>
 </section>
 {% endif %}
-{% if runs %}
+{% if runs or eval_count %}
 <section>
   <h2>{{ t("history.recent_runs") }}</h2>
+  {% if eval_count %}
+  <p class="hint">
+    {% if show_evals %}<a href="/">{{ t("history.hide_evals") }}</a>
+    {% else %}<a href="/?evals=1">{{ t("history.show_evals", count=eval_count) }}</a>{% endif %}
+  </p>
+  {% endif %}
+  {% if runs %}
   <table>
     <thead>
       <tr>
@@ -62,6 +73,7 @@
       {% endfor %}
     </tbody>
   </table>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

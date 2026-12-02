@@ -238,7 +238,8 @@ def unpublished_runs(conn):
 
 def test_recent_runs_lists_every_run_latest_first(conn):
     failed, short, evaluation, running = unpublished_runs(conn)
-    runs = queries.recent_runs(conn)
+    assert [r.run_id for r in queries.recent_runs(conn)] == [running, short, failed]  # no evaluations
+    runs = queries.recent_runs(conn, include_evals=True)
     assert [r.run_id for r in runs] == [running, evaluation, short, failed]
     by_id = {r.run_id: r for r in runs}
     assert (by_id[short].trigger, by_id[short].status, by_id[short].valid_rate) == ("scheduled", "insufficient", 24.0)
@@ -255,8 +256,12 @@ def test_recent_runs_limited_to_20(conn):
 
 def test_history_shows_recent_runs_of_any_status(conn):
     failed, short, evaluation, running = unpublished_runs(conn)
-    page = logged_in_client(conn).get("/").text
-    assert t("history.recent_runs") in page
+    client = logged_in_client(conn)
+    hidden = client.get("/").text
+    assert f'href="/runs/{evaluation}"' not in hidden
+    assert t("history.show_evals", count=1) in hidden
+    page = client.get("/?evals=1").text
+    assert t("history.recent_runs") in page and t("history.hide_evals") in page
     for run_id in (failed, short, evaluation, running):
         assert f'href="/runs/{run_id}"' in page
     assert f'href="/runs/{short}/tracks"' in page and f'href="/runs/{evaluation}/tracks"' in page
@@ -415,3 +420,35 @@ def test_housekeeping_run_now_starts_it(conn):
 
     assert r.status_code == 303 and runner.housekeeping_started == 1
     assert t("housekeeping.started") in client.get("/settings").text
+
+
+def test_history_shows_the_next_run_and_the_playlist(conn):
+    kv_set(conn, "playlist_mbid", "pl-9")
+    page = logged_in_client(conn).get("/").text
+    assert t("history.next_run", when="")[:-1].strip() in page
+    assert any(t(f"weekday.{i}") in page for i in range(7))
+    assert 'href="https://listenbrainz.org/playlist/pl-9"' in page and t("history.playlist_link") in page
+
+
+def test_week_page_splits_new_and_known_and_marks_scout_picks(conn):
+    run_id = add_run(conn)
+    add_sug(conn, run_id, published=ts(2026, 11, 22), title="New Song", artist="Fresh")
+    add_sug(conn, run_id, published=ts(2026, 11, 22), title="Old Fav", artist="Known", category="known", mbid="rec-2")
+    conn.execute("UPDATE suggestions SET source = 'fallback' WHERE title = 'Old Fav'")
+    conn.commit()
+    page = logged_in_client(conn).get(f"/runs/{run_id}/tracks").text
+    assert page.index(t("week.section.new")) < page.index("New Song") < page.index(t("week.section.known")) < page.index("Old Fav")
+    assert page.count(t("track.fallback")) == 1
+    assert t("track.verdict_on", date="2026-12-22") in page
+    assert t("week.legend") in page
+
+
+def test_week_page_shows_the_jellyfin_state_only_with_a_library(conn):
+    run_id = add_run(conn)
+    add_sug(conn, run_id, published=ts(2026, 11, 22), title="Seen Song")
+    conn.execute("UPDATE suggestions SET seen_at = 1")
+    conn.commit()
+    client = logged_in_client(conn)
+    assert t("jellyfin.in") not in client.get(f"/runs/{run_id}/tracks").text
+    save_settings(conn, Settings.load(conn, {}), {"jellyfin_url": "http://jf", "jellyfin_api_key": "k", "jellyfin_user": "a"})
+    assert t("jellyfin.in") in client.get(f"/runs/{run_id}/tracks").text
