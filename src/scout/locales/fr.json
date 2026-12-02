@@ -53,6 +53,7 @@
   "settings.submit": "Enregistrer",
   "settings.saved": "Réglages enregistrés.",
   "settings.locked_by_env": "Défini par une variable d'environnement ; modifiez-le là.",
+  "settings.saved_as": "Enregistré : {value} (tapez pour remplacer)",
   "settings.secret_unchanged": "Enregistré (laisser vide pour le garder)",
   "settings.error.summary": "Certains réglages n'ont pas été enregistrés.",
   "settings.error.str": "Valeur invalide.",

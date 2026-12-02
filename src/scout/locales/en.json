@@ -58,6 +58,7 @@
   "settings.submit": "Save",
   "settings.saved": "Settings saved.",
   "settings.locked_by_env": "Set by an environment variable; change it there.",
+  "settings.saved_as": "Saved: {value} (type to replace)",
   "settings.secret_unchanged": "Saved (leave blank to keep it)",
   "settings.error.summary": "Some settings were not saved.",
   "settings.error.str": "Invalid value.",

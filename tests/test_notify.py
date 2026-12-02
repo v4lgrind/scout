@@ -74,3 +74,11 @@ def test_other_services_errors_are_swallowed_without_logging_urls(monkeypatch, c
     monkeypatch.setattr(apprise, "Apprise", Boom)
     assert notify.send(settings(NOTIFY_URLS="ntfy://secret-host"), N) is False
     assert "secret-host" not in caplog.text
+
+
+def test_preview_hides_paths_and_tokens():
+    from scout.notify import preview_all
+
+    assert preview_all("https://n8n.example.com/webhook/secret-key") == "https://n8n.example.com/•••"
+    assert preview_all("https://hooks.example.com") == "https://hooks.example.com"
+    assert preview_all("ntfy://my-topic discord://123/tok\ntgram://bot/chat") == "ntfy://••• discord://••• tgram://•••"

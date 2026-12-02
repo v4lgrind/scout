@@ -43,6 +43,8 @@ SETUP_SECTIONS: dict[str, tuple[str, ...]] = {
     "jellyfin": ("jellyfin_url", "jellyfin_api_key", "jellyfin_user"),
     "notifications": ("webhook_url", "notify_urls"),
 }
+# Secret URLs shown as scheme and host only, so you can see what is saved.
+PREVIEWED = ("webhook_url", "notify_urls")
 SETUP_REQUIRED = ("listenbrainz_user", "listenbrainz_token", "llm_base_url", "llm_model")
 ACCOUNT_KEY = "auth_username"
 SCHEDULE_KEYS = ("schedule_day", "schedule_time", "prefetch_time", "housekeeping_time", "timezone")
@@ -62,6 +64,7 @@ class FieldView:
     error: str | None
     choices: tuple[str, ...] = ()
     masked: bool = False
+    preview: str = ""  # a saved secret URL with its sensitive parts hidden
 
 
 def _display(settings: Settings, key: str) -> str:
@@ -93,6 +96,11 @@ def field_view(
         error=errors.get(key),
         choices=field.choices,
         masked=field.secret if field.masked is None else field.masked,
+        preview=(
+            notify.preview_all(str(settings.get(key) or ""))
+            if key in PREVIEWED and settings.has(key)
+            else ""
+        ),
     )
 
 

@@ -78,3 +78,18 @@ def deliver(settings: Settings, n: Notification) -> list[tuple[str, bool]]:
 def send(settings: Settings, n: Notification) -> bool:
     """Send to the webhook and to the other services; True if at least one got it."""
     return any(ok for _, ok in deliver(settings, n))
+
+
+def preview(url: str) -> str:
+    """A saved URL without its secret parts: scheme and host only ("https://host/•••", "ntfy://•••")."""
+    parts = urlsplit(url.strip())
+    if not parts.scheme:
+        return "•••"
+    if parts.scheme in ("http", "https") and parts.hostname:
+        rest = "/•••" if (parts.path.strip("/") or parts.query) else ""
+        return f"{parts.scheme}://{parts.hostname}{rest}"
+    return f"{parts.scheme}://•••"
+
+
+def preview_all(raw: str) -> str:
+    return " ".join(preview(u) for u in re.split(r"[,\s]+", raw) if u)
