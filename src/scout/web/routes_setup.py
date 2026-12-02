@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData
 from starlette.responses import Response
 
+from .. import notify
 from ..housekeeping import load_report
 from ..i18n import t
 from ..listenbrainz import ListenBrainzClient
@@ -377,6 +378,22 @@ def housekeeping_run(request: Request, form: CsrfForm) -> Response:
     started = runner is not None and runner.start_housekeeping()
     request.session["flash"] = t("housekeeping.started" if started else "run.busy")
     return _redirect("/settings/library")
+
+
+@router.post("/notifications/test")
+def notifications_test(request: Request, form: CsrfForm) -> Response:
+    """Send a test notification with the saved settings and report each destination."""
+    results = notify.deliver(
+        load_settings(request),
+        notify.Notification("test", t("notify.test_title"), t("notify.test_message")),
+    )
+    if not results:
+        request.session["flash"] = t("notify.test_none")
+    else:
+        request.session["flash"] = " ".join(
+            t(f"notify.test_{dest}_{'ok' if ok else 'failed'}") for dest, ok in results.items()
+        )
+    return _redirect("/settings/notifications")
 
 
 # Last: "/settings/reset" above must not be taken for a tab.

@@ -14,7 +14,7 @@ from .settings import Settings
 
 logger = logging.getLogger(__name__)
 
-Event = Literal["playlist_published", "playlist_recreated", "run_failed", "housekeeping_error"]
+Event = Literal["playlist_published", "playlist_recreated", "run_failed", "housekeeping_error", "test"]
 WEBHOOK_TIMEOUT = 10
 
 
@@ -54,13 +54,18 @@ def _services(raw: str, n: Notification) -> bool:
         return False
 
 
-def send(settings: Settings, n: Notification) -> bool:
-    """Send to the webhook and to the other services; True if at least one got it."""
-    sent = False
+def deliver(settings: Settings, n: Notification) -> dict[str, bool]:
+    """Send to each configured destination; {"webhook"|"services": delivered}."""
+    results: dict[str, bool] = {}
     webhook = str(settings.get("webhook_url") or "").strip()
     if webhook:
-        sent = _webhook(webhook, n) or sent
+        results["webhook"] = _webhook(webhook, n)
     others = str(settings.get("notify_urls") or "")
     if others.strip():
-        sent = _services(others, n) or sent
-    return sent
+        results["services"] = _services(others, n)
+    return results
+
+
+def send(settings: Settings, n: Notification) -> bool:
+    """Send to the webhook and to the other services; True if at least one got it."""
+    return any(deliver(settings, n).values())

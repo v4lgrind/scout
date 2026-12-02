@@ -21,6 +21,13 @@
   {% endfor %}
   <button type="submit">{{ t("settings.submit") }}</button>
 </form>
+{% if tab == "notifications" %}
+<form method="post" action="/notifications/test" class="notify-test">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="secondary">{{ t("notify.test_button") }}</button>
+  <p class="hint">{{ t("notify.test_hint") }}</p>
+</form>
+{% endif %}
 {% if tab == "library" and (housekeeping_mode != "off" or housekeeping_report) %}
 <section class="stack housekeeping" aria-labelledby="hk-title">
   <h2 id="hk-title">{{ t("housekeeping.title") }}</h2>

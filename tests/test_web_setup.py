@@ -341,3 +341,31 @@ def test_tabs_render_and_unknown_tab_is_404(conn):
     assert client.get("/settings/nope").status_code == 404
     general = client.get("/settings").text
     assert '<select id="schedule_day"' in general and t("weekday.6") in general
+
+
+def test_notification_test_button_reports_each_destination(conn, monkeypatch):
+    from scout import notify
+
+    configure(conn, password=None)
+    sent = []
+    monkeypatch.setattr(notify, "_webhook", lambda url, n: sent.append(("webhook", n.event)) or True)
+    monkeypatch.setattr(notify, "_services", lambda raw, n: sent.append(("services", n.event)) or False)
+    client = client_for(conn, {"AUTH_DISABLED": "true", "WEBHOOK_URL": "https://h/x", "NOTIFY_URLS": "ntfy://t"})
+    page = client.get("/settings/notifications").text
+    assert 'action="/notifications/test"' in page
+    token = csrf(client, "/settings/notifications")
+
+    r = client.post("/notifications/test", data={"csrf": token})
+
+    assert r.status_code == 303 and r.headers["location"] == "/settings/notifications"
+    assert sent == [("webhook", "test"), ("services", "test")]
+    page = client.get("/settings/notifications").text
+    assert t("notify.test_webhook_ok") in page and t("notify.test_services_failed") in page
+
+
+def test_notification_test_without_destination_says_so(conn):
+    configure(conn, password=None)
+    client = client_for(conn, {"AUTH_DISABLED": "true"})
+    token = csrf(client, "/settings/notifications")
+    client.post("/notifications/test", data={"csrf": token})
+    assert t("notify.test_none") in client.get("/settings/notifications").text

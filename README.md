@@ -137,7 +137,7 @@ Scout can tell you when a run fails, when the playlist had to be recreated (re-i
    "playlist_url": "https://listenbrainz.org/playlist/…", "tracks": 50, "week": "2026-W49"}
   ```
 
-  `event` is one of `playlist_published`, `playlist_recreated`, `run_failed`, `housekeeping_error`.
+  `event` is one of `playlist_published`, `playlist_recreated`, `run_failed`, `housekeeping_error`, or `test` for the **Send a test notification** button of the Notifications tab.
 - **Other services** (`NOTIFY_URLS`): ntfy, Discord, Gotify, Telegram, e-mail and about 100 more, written as URLs such as `ntfy://topic` or `discord://webhook_id/token`. The formats are those of [Apprise](https://github.com/caronc/apprise/wiki); separate several URLs with spaces.
 
 ## Configuration
