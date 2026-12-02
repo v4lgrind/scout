@@ -40,7 +40,7 @@ SETUP_SECTIONS: dict[str, tuple[str, ...]] = {
     "listenbrainz": ("listenbrainz_user", "listenbrainz_token"),
     "llm": ("llm_base_url", "llm_api_key", "llm_model"),
     "jellyfin": ("jellyfin_url", "jellyfin_api_key", "jellyfin_user"),
-    "notifications": ("notify_urls",),
+    "notifications": ("webhook_url", "notify_urls"),
 }
 SETUP_REQUIRED = ("listenbrainz_user", "listenbrainz_token", "llm_base_url", "llm_model")
 ACCOUNT_KEY = "auth_username"

@@ -28,7 +28,7 @@ HOUSEKEEPING_JOB = "housekeeping"
 JOB_OPTIONS = {"misfire_grace_time": 6 * 3600, "coalesce": True}
 PLAYLIST_URL = "https://listenbrainz.org/playlist/"
 
-Notifier = Callable[[Settings, str, str], bool]
+Notifier = Callable[[Settings, notify.Notification], bool]
 
 
 class Runner:
@@ -179,7 +179,7 @@ class Runner:
             self.lock.release()
         if report is not None and report.errors:
             shown = "\n".join(report.errors[:10])
-            self._notify(settings, "Discoveries housekeeping had errors", shown)
+            self._notify(settings, notify.Notification("housekeeping_error", "Discoveries housekeeping had errors", shown))
         return report
 
     def start_housekeeping(self) -> bool:
@@ -217,19 +217,20 @@ class Runner:
 
     def _after_attempt(self, result: RunResult | None, error: str, attempt: int) -> None:
         settings = self._settings_loader()
+        year, week, _ = self.now().isocalendar()
+        iso_week = f"{year}-W{week:02d}"
         if result is not None and result.status == "success":
+            url = f"{PLAYLIST_URL}{result.playlist_mbid}"
             if result.recreated:
-                self._notify(
-                    settings,
-                    "Discovery playlist recreated",
-                    f"Re-import it in Explo: {PLAYLIST_URL}{result.playlist_mbid}",
-                )
+                self._notify(settings, notify.Notification(
+                    "playlist_recreated", "Discovery playlist recreated",
+                    f"Re-import it in Explo: {url}", url, result.tracks, iso_week,
+                ))
             elif settings.get("notify_on_success"):
-                self._notify(
-                    settings,
-                    "Discovery playlist ready",
-                    f"{result.tracks} tracks published: {PLAYLIST_URL}{result.playlist_mbid}",
-                )
+                self._notify(settings, notify.Notification(
+                    "playlist_published", "Discovery playlist ready",
+                    f"{result.tracks} tracks published: {url}", url, result.tracks, iso_week,
+                ))
             return
         if result is not None:
             error = result.error or result.status
@@ -237,15 +238,14 @@ class Runner:
             interval = timedelta(minutes=int(settings.get("retry_interval_minutes") or 0))
             self.schedule_retry(self.now() + interval, attempt + 1)
         else:
-            self._notify(
-                settings,
-                "Discovery playlist not generated",
-                f"{error}\nLast week's playlist was kept.",
-            )
+            self._notify(settings, notify.Notification(
+                "run_failed", "Discovery playlist not generated",
+                f"{error}\nLast week's playlist was kept.", week=iso_week,
+            ))
 
-    def _notify(self, settings: Settings, title: str, body: str) -> None:
+    def _notify(self, settings: Settings, n: notify.Notification) -> None:
         try:
-            self._notifier(settings, title, body)
+            self._notifier(settings, n)
         except Exception:
             logger.exception("Notification failed")
 

@@ -26,6 +26,7 @@ class Harness:
         self.settings = make_settings(conn, **env)
         self.results = list(results)
         self.notes = []
+        self.events = []
         self.retries = []
         self.closed = 0
         self.runs = []
@@ -33,7 +34,7 @@ class Harness:
         self.runner = Runner(
             self.deps,
             lambda: self.settings,
-            notifier=lambda s, title, body: self.notes.append((title, body)),
+            notifier=lambda s, n: self.notes.append((n.title, n.message)) or self.events.append(n),
             schedule_retry=lambda when, n: self.retries.append((when, n)),
             now=lambda: NOW,
         )
@@ -375,3 +376,17 @@ def test_reset_refused_while_busy(conn, monkeypatch):
     h.runner.lock.acquire()
     assert h.runner.reset(delete_files=False) is None
     h.runner.lock.release()
+
+
+def test_notifications_carry_the_event_and_playlist_details(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result(recreated=True, mbid="new1", tracks=42)])
+    h.runner.scheduled_attempt(1)
+    n = h.events[0]
+    assert (n.event, n.playlist_url, n.tracks) == ("playlist_recreated", "https://listenbrainz.org/playlist/new1", 42)
+    assert n.week and n.week.count("-W") == 1
+
+
+def test_a_final_failure_sends_run_failed(conn, monkeypatch):
+    h = Harness(conn, monkeypatch, [result(status="failed", error="LLM down")], RETRY_COUNT="0")
+    h.runner.scheduled_attempt(1)
+    assert [n.event for n in h.events] == ["run_failed"]

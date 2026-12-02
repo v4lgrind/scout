@@ -1,28 +1,66 @@
-"""Notifications through Apprise."""
+"""Notifications: a JSON webhook, and other services through Apprise URLs."""
 
 from __future__ import annotations
 
 import logging
 import re
+from dataclasses import asdict, dataclass
+from typing import Literal
 
 import apprise
+import httpx
 
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
 
+Event = Literal["playlist_published", "playlist_recreated", "run_failed", "housekeeping_error"]
+WEBHOOK_TIMEOUT = 10
 
-def send(settings: Settings, title: str, body: str) -> bool:
-    raw = settings.get("notify_urls")
-    urls = [u for u in re.split(r"[,\s]+", str(raw or "")) if u]
+
+@dataclass(frozen=True)
+class Notification:
+    event: Event
+    title: str
+    message: str
+    playlist_url: str | None = None
+    tracks: int | None = None
+    week: str | None = None
+
+
+def _webhook(url: str, n: Notification) -> bool:
+    try:
+        resp = httpx.post(url, json=asdict(n), timeout=WEBHOOK_TIMEOUT)
+        resp.raise_for_status()
+        return True
+    except Exception as exc:  # noqa: BLE001 — a broken webhook must never break a run
+        # Never log the URL: it often carries a token.
+        logger.error("Webhook notification failed (%s)", type(exc).__name__)
+        return False
+
+
+def _services(raw: str, n: Notification) -> bool:
+    urls = [u for u in re.split(r"[,\s]+", raw) if u]
     if not urls:
         return False
     try:
         app = apprise.Apprise()
         for url in urls:
             app.add(url)
-        return bool(app.notify(title=title, body=body))
+        return bool(app.notify(title=n.title, body=n.message))
     except Exception as exc:  # noqa: BLE001 — a broken notifier must never break a run
         # Never log the URLs (they embed credentials) nor the exception text, which may echo them.
         logger.error("Notification failed (%s)", type(exc).__name__)
         return False
+
+
+def send(settings: Settings, n: Notification) -> bool:
+    """Send to the webhook and to the other services; True if at least one got it."""
+    sent = False
+    webhook = str(settings.get("webhook_url") or "").strip()
+    if webhook:
+        sent = _webhook(webhook, n) or sent
+    others = str(settings.get("notify_urls") or "")
+    if others.strip():
+        sent = _services(others, n) or sent
+    return sent
