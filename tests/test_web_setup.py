@@ -382,6 +382,25 @@ def test_notification_urls_are_visible_while_typing_but_never_shown_back(conn):
     assert re.search(r'<input id="webhook_url"[^>]*type="text"', page)
     assert re.search(r'<input id="notify_urls"[^>]*type="text"', page)
     assert "secret-path" not in page
-    assert t("settings.saved_as", value="https://h/•••") in page
+    assert re.search(r'<input id="webhook_url"[^>]*value="https://h/•••"', page)
     assert t("notify.intro") in page and t("help.webhook_url") in page
     assert re.search(r'<input id="listenbrainz_token"[^>]*type="password"', client.get("/settings/general").text)
+
+
+def test_masked_notification_urls_round_trip(conn):
+    configure(conn, password=None)
+    save_settings(conn, Settings.load(conn, {}), {"webhook_url": "https://h/key-1", "notify_urls": "ntfy://topic"})
+    client = client_for(conn, {"AUTH_DISABLED": "true"})
+    token = csrf(client, "/settings/notifications")
+
+    client.post("/settings/notifications", data={"csrf": token, "webhook_url": "https://h/•••", "notify_urls": "ntfy://•••"})
+    s = Settings.load(conn, {})
+    assert (s.get("webhook_url"), s.get("notify_urls")) == ("https://h/key-1", "ntfy://topic")
+
+    r = client.post("/settings/notifications", data={"csrf": token, "webhook_url": "https://h/•••x", "notify_urls": ""})
+    assert t("settings.error.masked") in r.text
+    s = Settings.load(conn, {})
+    assert s.get("webhook_url") == "https://h/key-1" and not s.has("notify_urls")
+
+    client.post("/settings/notifications", data={"csrf": token, "webhook_url": "https://new/k2"})
+    assert Settings.load(conn, {}).get("webhook_url") == "https://new/k2"

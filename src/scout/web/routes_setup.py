@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
@@ -333,13 +334,37 @@ def settings_tab(request: Request, tab: str) -> Response:
     return _render_settings(request, load_settings(request), {}, {}, tab=tab)
 
 
+def _previewed_updates(
+    conn: sqlite3.Connection, current: Settings, updates: dict[str, str]
+) -> dict[str, str]:
+    """Secret URLs are shown masked ("ntfy://•••"). Sent back unchanged they keep the saved
+    value; emptied they are removed; edited around the dots they are refused."""
+    errors: dict[str, str] = {}
+    for key in PREVIEWED:
+        if key not in updates:
+            continue
+        value = updates[key]
+        if current.has(key) and value == notify.preview_all(str(current.get(key) or "")):
+            del updates[key]
+        elif not value:
+            del updates[key]
+            conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+            conn.commit()
+        elif "•" in value:
+            del updates[key]
+            errors[key] = t("settings.error.masked")
+    return errors
+
+
 def _save(request: Request, form: FormData, keys: tuple[str, ...], tab: str) -> Response:
     state = request.app.state
     before = load_settings(request)
     updates = _editable_updates(form, before, keys)
+    masked_errors = _previewed_updates(state.conn, before, updates)
     rejected = save_settings(state.conn, before, updates)
     after = load_settings(request)
     errors = {k: t(f"settings.error.{FIELD_BY_KEY[k].kind}") for k in rejected}
+    errors.update(masked_errors)
 
     if state.scheduler is not None and any(before.get(k) != after.get(k) for k in SCHEDULE_KEYS):
         try:

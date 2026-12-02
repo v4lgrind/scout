@@ -32,10 +32,9 @@
     {% endfor %}
   </select>
   {% else %}
-  <input id="{{ f.key }}" name="{{ f.key }}" type="{{ "password" if f.masked else "text" }}" value="{{ f.value }}"
+  <input id="{{ f.key }}" name="{{ f.key }}" type="{{ "password" if f.masked else "text" }}" value="{{ f.preview or f.value }}"
     {%- if f.secret %} autocomplete="off" spellcheck="false"{% endif %}
-    {%- if f.secret and f.is_set and f.preview %} placeholder="{{ t("settings.saved_as", value=f.preview) }}"
-    {%- elif f.secret and f.is_set %} placeholder="{{ t("settings.secret_unchanged") }}"
+    {%- if f.secret and f.is_set and not f.preview %} placeholder="{{ t("settings.secret_unchanged") }}"
     {%- elif has_t("placeholder." ~ f.key) %} placeholder="{{ t("placeholder." ~ f.key) }}"{% endif %}
     {%- if f.kind == "int" %} inputmode="numeric"{% elif f.kind == "float" %} inputmode="decimal"{% endif %}
     {%- if datalist %} list="{{ datalist }}"{% endif %}

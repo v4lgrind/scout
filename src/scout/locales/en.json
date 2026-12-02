@@ -58,7 +58,6 @@
   "settings.submit": "Save",
   "settings.saved": "Settings saved.",
   "settings.locked_by_env": "Set by an environment variable; change it there.",
-  "settings.saved_as": "Saved: {value} (type to replace)",
   "settings.secret_unchanged": "Saved (leave blank to keep it)",
   "settings.error.summary": "Some settings were not saved.",
   "settings.error.str": "Invalid value.",
@@ -70,6 +69,7 @@
   "settings.error.tz": "Must be a time zone name such as Europe/Paris.",
   "settings.error.choice": "Pick one of the listed values.",
   "settings.error.json": "Must be a JSON object, such as {\"key\": \"value\"}.",
+  "settings.error.masked": "Type the whole new URL (or empty the field to remove it).",
   "settings.error.schedule": "The new schedule could not be applied: check the day, time and timezone.",
 
   "reset.title": "Start over",
