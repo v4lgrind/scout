@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response
 
 from ..db import kv_get, kv_set
+from ..i18n import pick_language, set_language
 from ..scheduler import Runner
 from ..settings import Settings
 from . import WEB_DIR, routes_main, routes_setup
@@ -72,6 +73,8 @@ def create_app(
 
     @app.middleware("http")
     async def access_control(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        setting = str(Settings.load(conn, environ).get("ui_language"))
+        set_language(pick_language(setting, request.headers.get("accept-language")))
         target = access_redirect(request)
         if target is not None:
             return _redirect(target)

@@ -258,6 +258,7 @@ SETTINGS_TABS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("playlist", ("playlist_title", "playlist_description", "new_tracks", "known_tracks")),
         ("schedule", ("schedule_day", "schedule_time", "timezone", "explo_fetch_day", "explo_fetch_time")),
         ("auth", ("auth_disabled", "auth_username")),
+        ("interface", ("ui_language",)),
     ),
     "llm": (
         ("llm", ("llm_base_url", "llm_api_key", "llm_model", "llm_tools")),

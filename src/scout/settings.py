@@ -31,6 +31,9 @@ class FieldDef:
 
 
 FIELDS: tuple[FieldDef, ...] = (
+    FieldDef(
+        "ui_language", "UI_LANGUAGE", "auto", kind="choice", choices=("auto", "en", "fr"), group="interface"
+    ),
     FieldDef("listenbrainz_user", "LISTENBRAINZ_USER", None, required=True, group="listenbrainz"),
     FieldDef(
         "listenbrainz_token", "LISTENBRAINZ_TOKEN", None,

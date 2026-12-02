@@ -11,7 +11,7 @@ from starlette.responses import Response
 
 from .. import DISPLAY_NAME
 from ..db import kv_get
-from ..i18n import t
+from ..i18n import current_language, t
 from ..settings import Settings
 from .auth import csrf_token
 
@@ -22,6 +22,7 @@ templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
 templates.env.globals["t"] = t
+templates.env.globals["lang"] = current_language
 templates.env.globals["app_name"] = DISPLAY_NAME
 
 

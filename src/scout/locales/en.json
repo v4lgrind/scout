@@ -86,6 +86,11 @@
   "group.playlist": "Playlist",
   "group.notifications": "Notifications",
   "group.auth": "Login",
+  "group.interface": "Interface",
+  "field.ui_language": "Language",
+  "choice.ui_language.auto": "Automatic (browser language)",
+  "choice.ui_language.en": "English",
+  "choice.ui_language.fr": "Français",
 
   "field.listenbrainz_user": "ListenBrainz username",
   "field.listenbrainz_token": "ListenBrainz user token",
