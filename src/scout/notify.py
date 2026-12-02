@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import asdict, dataclass
 from typing import Literal
+from urllib.parse import urlsplit
 
 import apprise
 import httpx
@@ -54,18 +55,26 @@ def _services(raw: str, n: Notification) -> bool:
         return False
 
 
-def deliver(settings: Settings, n: Notification) -> dict[str, bool]:
-    """Send to each configured destination; {"webhook"|"services": delivered}."""
-    results: dict[str, bool] = {}
+def _label(url: str, webhook: bool = False) -> str:
+    """A name safe to show: the webhook's host, or the service's scheme (never paths or tokens)."""
+    parts = urlsplit(url)
+    if webhook:
+        return f"webhook ({parts.hostname})" if parts.hostname else "webhook"
+    return parts.scheme or "?"
+
+
+def deliver(settings: Settings, n: Notification) -> list[tuple[str, bool]]:
+    """Send to each configured destination, one by one: [(label, delivered)]."""
+    results: list[tuple[str, bool]] = []
     webhook = str(settings.get("webhook_url") or "").strip()
     if webhook:
-        results["webhook"] = _webhook(webhook, n)
-    others = str(settings.get("notify_urls") or "")
-    if others.strip():
-        results["services"] = _services(others, n)
+        results.append((_label(webhook, webhook=True), _webhook(webhook, n)))
+    for url in re.split(r"[,\s]+", str(settings.get("notify_urls") or "")):
+        if url:
+            results.append((_label(url), _services(url, n)))
     return results
 
 
 def send(settings: Settings, n: Notification) -> bool:
     """Send to the webhook and to the other services; True if at least one got it."""
-    return any(deliver(settings, n).values())
+    return any(ok for _, ok in deliver(settings, n))

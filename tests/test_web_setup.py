@@ -349,8 +349,9 @@ def test_notification_test_button_reports_each_destination(conn, monkeypatch):
     configure(conn, password=None)
     sent = []
     monkeypatch.setattr(notify, "_webhook", lambda url, n: sent.append(("webhook", n.event)) or True)
-    monkeypatch.setattr(notify, "_services", lambda raw, n: sent.append(("services", n.event)) or False)
-    client = client_for(conn, {"AUTH_DISABLED": "true", "WEBHOOK_URL": "https://h/x", "NOTIFY_URLS": "ntfy://t"})
+    monkeypatch.setattr(notify, "_services", lambda url, n: sent.append((url, n.event)) or url.startswith("ntfy"))
+    client = client_for(conn, {"AUTH_DISABLED": "true", "WEBHOOK_URL": "https://hooks.example/secret-x",
+                               "NOTIFY_URLS": "ntfy://t discord://id/secret-tok"})
     page = client.get("/settings/notifications").text
     assert 'action="/notifications/test"' in page
     token = csrf(client, "/settings/notifications")
@@ -358,9 +359,11 @@ def test_notification_test_button_reports_each_destination(conn, monkeypatch):
     r = client.post("/notifications/test", data={"csrf": token})
 
     assert r.status_code == 303 and r.headers["location"] == "/settings/notifications"
-    assert sent == [("webhook", "test"), ("services", "test")]
+    assert sent == [("webhook", "test"), ("ntfy://t", "test"), ("discord://id/secret-tok", "test")]
     page = client.get("/settings/notifications").text
-    assert t("notify.test_webhook_ok") in page and t("notify.test_services_failed") in page
+    assert t("notify.test_sent", to="webhook (hooks.example), ntfy") in page
+    assert t("notify.test_failed", to="discord") in page
+    assert "secret" not in page
 
 
 def test_notification_test_without_destination_says_so(conn):

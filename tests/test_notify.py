@@ -55,7 +55,12 @@ def test_other_services_get_title_and_message(monkeypatch):
 
     monkeypatch.setattr(apprise, "Apprise", Fake)
     assert notify.send(settings(NOTIFY_URLS="ntfy://a, discord://b\ngotify://c"), N) is True
-    assert calls == [("add", "ntfy://a"), ("add", "discord://b"), ("add", "gotify://c"), ("notify", "T", "B")]
+    # One send per URL, so a failing service can be named.
+    assert calls == [
+        ("add", "ntfy://a"), ("notify", "T", "B"),
+        ("add", "discord://b"), ("notify", "T", "B"),
+        ("add", "gotify://c"), ("notify", "T", "B"),
+    ]
 
 
 def test_other_services_errors_are_swallowed_without_logging_urls(monkeypatch, caplog):

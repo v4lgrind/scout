@@ -393,12 +393,14 @@ def notifications_test(request: Request, form: CsrfForm) -> Response:
         load_settings(request),
         notify.Notification("test", t("notify.test_title"), t("notify.test_message")),
     )
-    if not results:
-        request.session["flash"] = t("notify.test_none")
-    else:
-        request.session["flash"] = " ".join(
-            t(f"notify.test_{dest}_{'ok' if ok else 'failed'}") for dest, ok in results.items()
-        )
+    sent = [label for label, ok in results if ok]
+    failed = [label for label, ok in results if not ok]
+    messages = []
+    if sent:
+        messages.append(t("notify.test_sent", to=", ".join(sent)))
+    if failed:
+        messages.append(t("notify.test_failed", to=", ".join(failed)))
+    request.session["flash"] = " ".join(messages) or t("notify.test_none")
     return _redirect("/settings/notifications")
 
 
