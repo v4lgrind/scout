@@ -4,7 +4,7 @@ A self-hosted service that gives you a fresh weekly discovery playlist without r
 
 ## What it does / Why
 
-ListenBrainz no longer reliably produces its weekly "Created for you" playlists (Weekly Exploration, Weekly Jams). This tool replaces that engine: every week it proposes about 40 new-artist tracks plus 10 tracks from artists you already know, and learns from what you actually keep.
+ListenBrainz no longer reliably produces its weekly "Created for you" playlists (Weekly Exploration, Weekly Jams). This tool replaces that engine: every week it proposes tracks from artists you have never played (40 by default) and unplayed tracks from artists you know (10 by default), and learns from what you actually keep.
 
 ## How it works
 
@@ -37,11 +37,13 @@ The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs a
 
 ![Setup wizard](docs/screenshots/setup.png)
 
-**Settings**: five tabs (General, LLM, Library, Notifications, Maintenance); secrets are never shown back. The interface is in English or French.
+**Settings**: five tabs (General, LLM, Library, Notifications, Maintenance). Tokens and keys are never shown back; notification URLs only show their scheme and host. The interface is in English or French.
 
 ![Settings, General tab](docs/screenshots/settings.png)
 
 ![Settings, LLM tab](docs/screenshots/settings-llm.png)
+
+![Settings, Notifications tab](docs/screenshots/settings-notifications.png)
 
 ## Requirements
 
@@ -80,8 +82,8 @@ Scout alone: keep only the `scout` service. Its container starts as root only to
 ## First run
 
 1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then complete what `.env` did not set (LLM, optionally Jellyfin and notifications).
-2. Click **Run now** to generate the first playlist (5 to 20 minutes). The public playlist is created on the first run.
-3. Copy the playlist URL shown in the page header.
+2. Click **Run now** to generate the first playlist (about 10 to 30 minutes, depending on the model). The public playlist is created on the first run.
+3. Copy the playlist URL: **Open the playlist on ListenBrainz** at the top of the history page.
 
 ## Explo import
 
@@ -107,7 +109,7 @@ Scout can keep the discoveries folder tidy every night (04:30 by default, after 
 - files that are not Jellyfin favorites are deleted once they are older than 30 days (`HOUSEKEEPING_DAYS`);
 - favorites are moved to `KEEP_DESTINATION` (for example your main library, as `Artist/Album/file`) and marked favorite again in Jellyfin, since Jellyfin gives moved files a new id. Leave it empty to keep favorites where they are; they are then never deleted.
 
-It is off by default. Set **Housekeeping** to *Trial* first: Scout then only lists what it would move and delete (Settings → Housekeeping → Check now). Switch to *On* once the list looks right.
+It is off by default. Set **Housekeeping** to *Trial* first: Scout then only lists what it would move and delete (Settings → Library → Check now). Switch to *On* once the list looks right.
 
 Requirements:
 
@@ -117,7 +119,7 @@ Requirements:
 
 ## Starting over
 
-To forget every recommendation (past weeks, verdicts, excluded artists, used seeds), use **Settings → Start over** or:
+To forget every recommendation (past weeks, verdicts, excluded artists, used seeds), use **Settings → Maintenance → Start over** or:
 
 ```sh
 docker compose exec scout scout reset --yes
@@ -127,7 +129,7 @@ Settings, listening history and the playlist address are kept, so Explo keeps fo
 
 ## Notifications
 
-Scout can tell you when a run fails, when the playlist had to be recreated (re-import it in Explo) and, if you want, when each playlist is published.
+Scout can tell you when a run fails, when the playlist had to be recreated (re-import it in Explo) and, if you want, when each playlist is published. Set it up in **Settings → Notifications**: fill in one destination, the other or both; every notification goes to all of them.
 
 - **Webhook** (`WEBHOOK_URL`): Scout sends a JSON `POST` you can plug into n8n, Home Assistant, a chat bot…
 
@@ -140,9 +142,11 @@ Scout can tell you when a run fails, when the playlist had to be recreated (re-i
   `event` is one of `playlist_published`, `playlist_recreated`, `run_failed`, `housekeeping_error`, or `test` for the **Send a test notification** button of the Notifications tab.
 - **Other services** (`NOTIFY_URLS`): ntfy, Discord, Gotify, Telegram, e-mail and about 100 more, written as URLs such as `ntfy://topic` or `discord://webhook_id/token`. The formats are those of [Apprise](https://github.com/caronc/apprise/wiki); separate several URLs with spaces.
 
+**Send a test notification** (Notifications tab) uses the saved settings and tells you which destinations got it ("Notification sent to: webhook (n8n.example.com), ntfy"). Once saved, the URLs show only their scheme and host, such as `ntfy://•••`: leave them as they are to keep them, empty a field to remove it, or type a whole new URL to replace it.
+
 ## Configuration
 
-Settings can be set in the web UI (Settings, in five tabs) or with environment variables. Environment variables override the UI (the field is shown locked). Secrets are never shown back in the UI or logs.
+Settings can be set in the web UI (Settings, in five tabs) or with environment variables. Environment variables override the UI (the field is shown locked). Secrets are never shown back in the UI or written to the logs; notification URLs only show their scheme and host.
 
 **General**
 
@@ -211,7 +215,7 @@ Any OpenAI-compatible server works, local (Ollama, llama.cpp…) or cloud. How a
 
 | Setup | Settings | Result on one real history |
 |---|---|---|
-| **Cloud: DeepSeek V4 Pro on [OpenRouter](https://openrouter.ai)** | `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=deepseek/deepseek-v4-pro` | 50 tracks in 20 to 30 min, about 40 % of the suggestions kept |
+| **Cloud: DeepSeek V4 Pro on [OpenRouter](https://openrouter.ai)** | `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=deepseek/deepseek-v4-pro` | 50 tracks in 20 to 30 min, about 40 % of the suggestions kept (measured with the first prompt version, without tools) |
 | **Local: Gemma 4 31B on llama.cpp** | `LLM_TOOLS=true`, `LLM_EXTRA_BODY={"chat_template_kwargs": {"enable_thinking": false}}` | 50 tracks in 13 min, 55 % kept, no invented or already known artist |
 
 On the same server, Qwen 3.8 27B and Inkling 2 mini also finished with tools, but Scout had to pick most of their titles itself (36 and 28 of 50), and Inkling ignored the option that turns thinking off.

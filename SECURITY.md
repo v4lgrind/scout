@@ -18,9 +18,10 @@ and you are credited unless you ask otherwise.
 Keep this in mind when deploying:
 
 - The web login password is stored as an argon2 hash.
-- The ListenBrainz token, LLM API key, Jellyfin API key and Apprise URLs entered in the web UI are
-  stored **in plain text** in the SQLite database in `/data`. Protect that folder (and its backups)
+- The ListenBrainz token, LLM API key, Jellyfin API key, webhook URL and notification URLs entered in
+  the web UI are stored **in plain text** in the SQLite database in `/data`. Protect that folder (and its backups)
   like a password file, or pass these secrets as environment variables instead.
-- Secrets are never shown back in the web UI or written to the logs.
+- Secrets are never shown back in the web UI or written to the logs. Notification URLs are shown with
+  their scheme and host only (`https://host/•••`, `ntfy://•••`).
 - Setting `AUTH_DISABLED=true` removes the login: only do this behind a reverse proxy that
   authenticates users.
