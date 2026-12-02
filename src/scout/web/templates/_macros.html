@@ -13,6 +13,15 @@
     <option value="true"{% if f.value == "true" %} selected{% endif %}>{{ t("common.yes") }}</option>
     <option value="false"{% if f.value != "true" %} selected{% endif %}>{{ t("common.no") }}</option>
   </select>
+  {% elif f.kind == "day" %}
+  <select id="{{ f.key }}" name="{{ f.key }}"
+    {%- if f.locked %} disabled{% endif %}
+    {%- if notes %} aria-describedby="{{ notes | join(" ") }}"{% endif %}
+    {%- if f.error %} aria-invalid="true"{% endif %}>
+    {% for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun") %}
+    <option value="{{ d }}"{% if f.value == d %} selected{% endif %}>{{ t("weekday." ~ loop.index0) }}</option>
+    {% endfor %}
+  </select>
   {% elif f.kind == "choice" %}
   <select id="{{ f.key }}" name="{{ f.key }}"
     {%- if f.locked %} disabled{% endif %}

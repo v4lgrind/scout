@@ -3,10 +3,15 @@
 {% block title %}{{ t("settings.title") }}{% endblock %}
 {% block content %}
 <h1>{{ t("settings.title") }}</h1>
+<nav class="tabs" aria-label="{{ t("settings.tabs") }}">
+  {% for name in tabs %}
+  <a href="/settings/{{ name }}"{% if name == tab %} aria-current="page"{% endif %}>{{ t("tab." ~ name) }}</a>
+  {% endfor %}
+</nav>
 {% if saved %}<p class="notice" role="status">{{ t("settings.saved") }}</p>{% endif %}
 {% if errors %}<p class="error" role="alert">{{ t("settings.error.summary") }}</p>{% endif %}
 {% if errors.schedule %}<p class="error">{{ errors.schedule }}</p>{% endif %}
-<form method="post" action="/settings" class="stack">
+<form method="post" action="/settings/{{ tab }}" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% for group, fields in groups %}
   <fieldset>
@@ -16,7 +21,7 @@
   {% endfor %}
   <button type="submit">{{ t("settings.submit") }}</button>
 </form>
-{% if housekeeping_mode != "off" or housekeeping_report %}
+{% if tab == "library" and (housekeeping_mode != "off" or housekeeping_report) %}
 <section class="stack housekeeping" aria-labelledby="hk-title">
   <h2 id="hk-title">{{ t("housekeeping.title") }}</h2>
   {% if housekeeping_report %}
@@ -43,6 +48,7 @@
   {% endif %}
 </section>
 {% endif %}
+{% if tab == "maintenance" %}
 <form method="post" action="/settings/reset" class="stack reset-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset>
@@ -57,4 +63,5 @@
     </div>
   </fieldset>
 </form>
+{% endif %}
 {% endblock %}

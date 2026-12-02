@@ -228,7 +228,7 @@ def test_secrets_never_rendered(conn):
 def test_env_locked_field_disabled(conn):
     configure(conn, password=None)
     client = client_for(conn, {"AUTH_DISABLED": "true", "LLM_MODEL": "x"})
-    page = client.get("/settings").text
+    page = client.get("/settings/llm").text
     assert re.search(r'<input[^>]*id="llm_model"[^>]*disabled', page)
     assert not re.search(r'<input[^>]*id="llm_temperature"[^>]*disabled', page)
     assert t("settings.locked_by_env") in page
@@ -241,12 +241,14 @@ def test_settings_save_shows_rejections_and_reschedules(conn, monkeypatch):
     client = client_for(conn, {"AUTH_DISABLED": "true"}, scheduler=object())
     token = csrf(client, "/settings")
 
-    r = client.post("/settings", data={"csrf": token, "retry_count": "abc", "playlist_title": "Mine"})
+    r = client.post("/settings/maintenance", data={"csrf": token, "retry_count": "abc"})
     assert r.status_code == 200 and t("settings.error.int") in r.text
+    r = client.post("/settings/general", data={"csrf": token, "playlist_title": "Mine", "retry_count": "7"})
     assert Settings.load(conn, {}).get("playlist_title") == "Mine"
+    assert Settings.load(conn, {}).get("retry_count") == 6  # not a field of this tab: ignored
     assert calls == []
 
-    r = client.post("/settings", data={"csrf": token, "schedule_time": "20:30"})
+    r = client.post("/settings/general", data={"csrf": token, "schedule_time": "20:30"})
     assert r.status_code == 200 and t("settings.saved") in r.text
     assert calls == ["20:30"]
 
@@ -321,3 +323,21 @@ def test_setup_server_change_never_sends_and_clears_stored_llm_key(conn, service
     assert r.status_code == 303
     assert "authorization" not in other.calls.last.request.headers
     assert Settings.load(conn, {}).get("llm_api_key") is None
+
+
+def test_every_setting_is_in_exactly_one_tab():
+    from scout.settings import FIELDS
+
+    placed = [k for tab in routes_setup.SETTINGS_TABS for k in routes_setup._tab_keys(tab)]
+    assert sorted(placed) == sorted(f.key for f in FIELDS if not f.env_only)
+
+
+def test_tabs_render_and_unknown_tab_is_404(conn):
+    configure(conn, password=None)
+    client = client_for(conn, {"AUTH_DISABLED": "true"})
+    for tab in routes_setup.SETTINGS_TABS:
+        page = client.get(f"/settings/{tab}")
+        assert page.status_code == 200 and f'action="/settings/{tab}"' in page.text
+    assert client.get("/settings/nope").status_code == 404
+    general = client.get("/settings").text
+    assert '<select id="schedule_day"' in general and t("weekday.6") in general

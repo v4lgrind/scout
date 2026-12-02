@@ -9,7 +9,7 @@ from html import escape
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData
 from starlette.responses import Response
@@ -252,22 +252,50 @@ def setup_models(request: Request, base_url: str = "") -> HTMLResponse:
 # --- settings --------------------------------------------------------------
 
 
+SETTINGS_TABS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "general": (
+        ("listenbrainz", ("listenbrainz_user", "listenbrainz_token")),
+        ("playlist", ("playlist_title", "playlist_description", "new_tracks", "known_tracks")),
+        ("schedule", ("schedule_day", "schedule_time", "timezone", "explo_fetch_day", "explo_fetch_time")),
+        ("auth", ("auth_disabled", "auth_username")),
+    ),
+    "llm": (
+        ("llm", ("llm_base_url", "llm_api_key", "llm_model", "llm_tools")),
+        ("llm_advanced", ("llm_temperature", "llm_stream", "llm_extra_body")),
+    ),
+    "library": (
+        ("jellyfin", ("jellyfin_url", "jellyfin_api_key", "jellyfin_user", "jellyfin_explo_path")),
+        ("housekeeping", ("housekeeping_mode", "housekeeping_days", "keep_destination", "housekeeping_time")),
+    ),
+    "notifications": (("notifications", ("webhook_url", "notify_urls", "notify_on_success")),),
+    "maintenance": (("maintenance", ("prefetch_time", "retry_count", "retry_interval_minutes")),),
+}
+DEFAULT_TAB = "general"
+
+
+def _tab_keys(tab: str) -> tuple[str, ...]:
+    return tuple(k for _, keys in SETTINGS_TABS[tab] for k in keys)
+
+
 def _render_settings(
     request: Request,
     settings: Settings,
     values: dict[str, str],
     errors: dict[str, str],
     saved: bool = False,
+    tab: str = DEFAULT_TAB,
 ) -> Response:
     report = load_report(request.app.state.conn)
-    groups: dict[str, list[FieldView]] = {}
-    for field in FIELDS:
-        if not field.env_only:
-            groups.setdefault(field.group, []).append(field_view(settings, field.key, values, errors))
+    groups = [
+        (group, [field_view(settings, k, values, errors) for k in keys if not FIELD_BY_KEY[k].env_only])
+        for group, keys in SETTINGS_TABS[tab]
+    ]
     return render(
         request,
         "settings.html",
-        groups=list(groups.items()),
+        tab=tab,
+        tabs=list(SETTINGS_TABS),
+        groups=groups,
         errors=errors,
         saved=saved,
         housekeeping_mode=settings.get("housekeeping_mode"),
@@ -282,11 +310,17 @@ def settings_page(request: Request) -> Response:
     return _render_settings(request, load_settings(request), {}, {})
 
 
-@router.post("/settings")
-def settings_submit(request: Request, form: CsrfForm) -> Response:
+@router.get("/settings/{tab}")
+def settings_tab(request: Request, tab: str) -> Response:
+    if tab not in SETTINGS_TABS:
+        raise HTTPException(status_code=404)
+    return _render_settings(request, load_settings(request), {}, {}, tab=tab)
+
+
+def _save(request: Request, form: FormData, keys: tuple[str, ...], tab: str) -> Response:
     state = request.app.state
     before = load_settings(request)
-    updates = _editable_updates(form, before, tuple(f.key for f in FIELDS))
+    updates = _editable_updates(form, before, keys)
     rejected = save_settings(state.conn, before, updates)
     after = load_settings(request)
     errors = {k: t(f"settings.error.{FIELD_BY_KEY[k].kind}") for k in rejected}
@@ -299,7 +333,13 @@ def settings_submit(request: Request, form: CsrfForm) -> Response:
             errors["schedule"] = t("settings.error.schedule")
 
     values = {k: updates[k] for k in rejected}
-    return _render_settings(request, after, values, errors, saved=not errors)
+    return _render_settings(request, after, values, errors, saved=not errors, tab=tab)
+
+
+@router.post("/settings")
+def settings_submit(request: Request, form: CsrfForm) -> Response:
+    """Save any submitted setting (all tabs post to their own URL; kept for scripts)."""
+    return _save(request, form, tuple(f.key for f in FIELDS), DEFAULT_TAB)
 
 
 @router.post("/settings/reset")
@@ -308,7 +348,7 @@ def settings_reset(request: Request, form: CsrfForm) -> Response:
     With ``delete_files``, also delete the downloaded files that are not favorites."""
     if form.get("confirm") != "on":
         request.session["flash"] = t("reset.unconfirmed")
-        return _redirect("/settings")
+        return _redirect("/settings/maintenance")
     conn = request.app.state.conn
     runner = request.app.state.runner
     delete_files = form.get("delete_files") == "on"
@@ -318,7 +358,7 @@ def settings_reset(request: Request, form: CsrfForm) -> Response:
         result = runner.reset(delete_files)
     if result is None:
         request.session["flash"] = t("run.busy")
-        return _redirect("/settings")
+        return _redirect("/settings/maintenance")
     logger.info("Recommendations reset: %s", result["counts"])
     files = result["files"]
     if files is not None and files.errors:
@@ -335,4 +375,12 @@ def housekeeping_run(request: Request, form: CsrfForm) -> Response:
     runner = request.app.state.runner
     started = runner is not None and runner.start_housekeeping()
     request.session["flash"] = t("housekeeping.started" if started else "run.busy")
-    return _redirect("/settings")
+    return _redirect("/settings/library")
+
+
+# Last: "/settings/reset" above must not be taken for a tab.
+@router.post("/settings/{tab}")
+def settings_tab_submit(request: Request, tab: str, form: CsrfForm) -> Response:
+    if tab not in SETTINGS_TABS:
+        raise HTTPException(status_code=404)
+    return _save(request, form, _tab_keys(tab), tab)

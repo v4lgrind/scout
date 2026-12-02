@@ -330,9 +330,9 @@ def test_reset_without_confirmation_deletes_nothing(conn):
 
     r = client.post("/settings/reset", data={"csrf": token})
 
-    assert r.status_code == 303 and r.headers["location"] == "/settings"
+    assert r.status_code == 303 and r.headers["location"] == "/settings/maintenance"
     assert conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
-    assert t("reset.unconfirmed") in client.get("/settings").text
+    assert t("reset.unconfirmed") in client.get("/settings/maintenance").text
 
 
 def test_reset_refused_while_a_run_is_in_progress(conn):
@@ -342,9 +342,9 @@ def test_reset_refused_while_a_run_is_in_progress(conn):
 
     r = client.post("/settings/reset", data={"csrf": token, "confirm": "on"})
 
-    assert r.status_code == 303 and r.headers["location"] == "/settings"
+    assert r.status_code == 303 and r.headers["location"] == "/settings/maintenance"
     assert conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
-    assert t("run.busy") in client.get("/settings").text
+    assert t("run.busy") in client.get("/settings/maintenance").text
 
 
 def test_reset_requires_csrf(conn):
@@ -360,7 +360,7 @@ def test_reset_requires_csrf(conn):
 def test_settings_page_offers_the_reset(conn):
     client = logged_in_client(conn, runner=LockRunner(conn=conn))
 
-    page = client.get("/settings").text
+    page = client.get("/settings/maintenance").text
 
     assert 'action="/settings/reset"' in page
     assert 'name="confirm"' in page and "required" in page
@@ -373,7 +373,7 @@ def test_reset_can_also_delete_files(conn):
     client = logged_in_client(conn, runner=runner)
     save_settings(conn, Settings.load(conn, {}), {"jellyfin_url": "http://jf", "jellyfin_api_key": "k",
                                                   "jellyfin_user": "alice"})
-    page = client.get("/settings").text
+    page = client.get("/settings/maintenance").text
     assert 'name="delete_files"' in page
     token = csrf(client, "/settings")
 
@@ -385,7 +385,7 @@ def test_reset_can_also_delete_files(conn):
 
 def test_reset_offers_no_file_deletion_without_jellyfin(conn):
     client = logged_in_client(conn, runner=LockRunner(conn=conn))
-    assert 'name="delete_files"' not in client.get("/settings").text
+    assert 'name="delete_files"' not in client.get("/settings/maintenance").text
 
 
 def test_housekeeping_section_shows_the_trial_report(conn):
@@ -398,7 +398,7 @@ def test_housekeeping_section_shows_the_trial_report(conn):
     }))
     client = logged_in_client(conn, runner=LockRunner(conn=conn))
 
-    page = client.get("/settings").text
+    page = client.get("/settings/library").text
 
     assert t("housekeeping.trial_summary", moves=1, deletes=1) in page
     assert "B/y.flac" in page and "A/x.flac → /music/A/x.flac" in page and "boom" in page
@@ -407,7 +407,7 @@ def test_housekeeping_section_shows_the_trial_report(conn):
 
 def test_housekeeping_section_hidden_when_off_and_never_run(conn):
     client = logged_in_client(conn, runner=LockRunner(conn=conn))
-    assert 'action="/housekeeping/run"' not in client.get("/settings").text
+    assert 'action="/housekeeping/run"' not in client.get("/settings/library").text
 
 
 def test_housekeeping_run_now_starts_it(conn):
@@ -419,7 +419,7 @@ def test_housekeeping_run_now_starts_it(conn):
     r = client.post("/housekeeping/run", data={"csrf": token})
 
     assert r.status_code == 303 and runner.housekeeping_started == 1
-    assert t("housekeeping.started") in client.get("/settings").text
+    assert t("housekeeping.started") in client.get("/settings/library").text
 
 
 def test_history_shows_the_next_run_and_the_playlist(conn):
