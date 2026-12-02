@@ -61,6 +61,7 @@ class FieldView:
     is_set: bool
     error: str | None
     choices: tuple[str, ...] = ()
+    masked: bool = False
 
 
 def _display(settings: Settings, key: str) -> str:
@@ -91,6 +92,7 @@ def field_view(
         is_set=settings.has(key),
         error=errors.get(key),
         choices=field.choices,
+        masked=field.secret if field.masked is None else field.masked,
     )
 
 
@@ -269,7 +271,11 @@ SETTINGS_TABS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("jellyfin", ("jellyfin_url", "jellyfin_api_key", "jellyfin_user", "jellyfin_explo_path")),
         ("housekeeping", ("housekeeping_mode", "housekeeping_days", "keep_destination", "housekeeping_time")),
     ),
-    "notifications": (("notifications", ("webhook_url", "notify_urls", "notify_on_success")),),
+    "notifications": (
+        ("notify_webhook", ("webhook_url",)),
+        ("notify_services", ("notify_urls",)),
+        ("notify_when", ("notify_on_success",)),
+    ),
     "maintenance": (("maintenance", ("prefetch_time", "retry_count", "retry_interval_minutes")),),
 }
 DEFAULT_TAB = "general"

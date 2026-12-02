@@ -369,3 +369,15 @@ def test_notification_test_without_destination_says_so(conn):
     token = csrf(client, "/settings/notifications")
     client.post("/notifications/test", data={"csrf": token})
     assert t("notify.test_none") in client.get("/settings/notifications").text
+
+
+def test_notification_urls_are_visible_while_typing_but_never_shown_back(conn):
+    configure(conn, password=None)
+    save_settings(conn, Settings.load(conn, {}), {"webhook_url": "https://h/secret-path"})
+    client = client_for(conn, {"AUTH_DISABLED": "true"})
+    page = client.get("/settings/notifications").text
+    assert re.search(r'<input id="webhook_url"[^>]*type="text"', page)
+    assert re.search(r'<input id="notify_urls"[^>]*type="text"', page)
+    assert "secret-path" not in page
+    assert t("notify.intro") in page and t("help.webhook_url") in page
+    assert re.search(r'<input id="listenbrainz_token"[^>]*type="password"', client.get("/settings/general").text)

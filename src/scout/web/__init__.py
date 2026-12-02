@@ -11,7 +11,7 @@ from starlette.responses import Response
 
 from .. import DISPLAY_NAME
 from ..db import kv_get
-from ..i18n import current_language, t
+from ..i18n import current_language, has_t, t
 from ..settings import Settings
 from .auth import csrf_token
 
@@ -23,6 +23,7 @@ templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
 templates.env.globals["t"] = t
 templates.env.globals["lang"] = current_language
+templates.env.globals["has_t"] = has_t
 templates.env.globals["app_name"] = DISPLAY_NAME
 
 

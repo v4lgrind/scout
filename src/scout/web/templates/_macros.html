@@ -32,15 +32,17 @@
     {% endfor %}
   </select>
   {% else %}
-  <input id="{{ f.key }}" name="{{ f.key }}" type="{{ "password" if f.secret else "text" }}" value="{{ f.value }}"
-    {%- if f.secret %} autocomplete="off"{% endif %}
-    {%- if f.secret and f.is_set %} placeholder="{{ t("settings.secret_unchanged") }}"{% endif %}
+  <input id="{{ f.key }}" name="{{ f.key }}" type="{{ "password" if f.masked else "text" }}" value="{{ f.value }}"
+    {%- if f.secret %} autocomplete="off" spellcheck="false"{% endif %}
+    {%- if f.secret and f.is_set %} placeholder="{{ t("settings.secret_unchanged") }}"
+    {%- elif has_t("placeholder." ~ f.key) %} placeholder="{{ t("placeholder." ~ f.key) }}"{% endif %}
     {%- if f.kind == "int" %} inputmode="numeric"{% elif f.kind == "float" %} inputmode="decimal"{% endif %}
     {%- if datalist %} list="{{ datalist }}"{% endif %}
     {%- if f.locked %} disabled{% endif %}
     {%- if notes %} aria-describedby="{{ notes | join(" ") }}"{% endif %}
     {%- if f.error %} aria-invalid="true"{% endif %}>
   {% endif %}
+  {% if has_t("help." ~ f.key) %}<p class="hint">{{ t("help." ~ f.key) }}</p>{% endif %}
   {% if f.locked %}<p class="hint" id="{{ f.key }}-locked">{{ t("settings.locked_by_env") }}</p>{% endif %}
   {% if f.error %}<p class="error" id="{{ f.key }}-error">{{ f.error }}</p>{% endif %}
 </div>

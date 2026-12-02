@@ -37,6 +37,10 @@ def current_language() -> str:
     return _current.get()
 
 
+def has_t(key: str) -> bool:
+    return key in _strings(DEFAULT)
+
+
 def t(key: str, **kw: object) -> str:
     """Translate `key` in the current language (English as fallback); a missing key renders
     as itself so it is easy to spot."""
