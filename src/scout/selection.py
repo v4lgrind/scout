@@ -28,7 +28,8 @@ from .tools import ScoutTools
 
 QUOTA_NEW = 40
 QUOTA_KNOWN = 10
-MIN_TOTAL = 30  # below this, last week's playlist is kept
+MIN_TOTAL = 30  # with the default quotas; below this, last week's playlist is kept
+MIN_SHARE = 0.6  # minimum share of the requested tracks needed to publish
 MAX_ROUNDS = 3
 SEEDS_PER_CALL = 5
 MAX_REPLACEMENTS_PER_CALL = 15
@@ -40,7 +41,6 @@ MAX_CONSECUTIVE_MB_FAILURES = 3
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
-_QUOTA: dict[Category, int] = {"new": QUOTA_NEW, "known": QUOTA_KNOWN}
 _CATEGORIES: tuple[Category, ...] = ("new", "known")
 _CONFIDENCE = {"high": 0, "medium": 1, "low": 2}
 _FALLBACK_REASONS = {"title_not_found", "already_played"}
@@ -74,6 +74,14 @@ class SelectionContext:
     library_played: set[tuple[str, str]]  # (norm artist, norm title)
     rng: random.Random
     tools_enabled: bool = False  # let the LLM check its candidates (function calling)
+    quota_new: int = QUOTA_NEW
+    quota_known: int = QUOTA_KNOWN
+
+    def quota(self, category: Category) -> int:
+        return self.quota_new if category == "new" else self.quota_known
+
+    def min_total(self) -> int:
+        return max(1, round(MIN_SHARE * (self.quota_new + self.quota_known)))
 
 
 @dataclass
@@ -84,8 +92,14 @@ class SelectionResult:
 
 
 class InsufficientTracks(Exception):
-    def __init__(self, count: int, stats: GenerationStats, rejections: list[tuple[int, Rejection]]):
-        super().__init__(f"only {count} valid tracks (minimum {MIN_TOTAL})")
+    def __init__(
+        self,
+        count: int,
+        stats: GenerationStats,
+        rejections: list[tuple[int, Rejection]],
+        minimum: int = MIN_TOTAL,
+    ):
+        super().__init__(f"only {count} valid tracks (minimum {minimum})")
         self.count = count
         self.stats = stats
         self.rejections = rejections
@@ -171,7 +185,7 @@ class _Selection:
         self.topup_used: Counter = Counter()
 
     def under_quota(self, category: Category) -> bool:
-        return len(self.accepted[category]) < _QUOTA[category]
+        return len(self.accepted[category]) < self.ctx.quota(category)
 
     def accept(self, a: Accepted) -> None:
         self.accepted[a.category].append(a)
@@ -319,7 +333,7 @@ class _Selection:
         )[:TOPUP_SEEDS]
         for s in seeds:
             self.topup_used[norm_name(s)] += 1
-        missing = QUOTA_NEW - len(self.accepted["new"])
+        missing = self.ctx.quota_new - len(self.accepted["new"])
         return render_more(self.ctx.prompts, self.ctx.profile, seeds, self.avoid_names("new"), missing)
 
     def fallback(self) -> None:
@@ -337,8 +351,9 @@ class _Selection:
     def compose(self) -> list[Accepted]:
         new = _by_confidence(self.accepted["new"], lambda a: a.rec)
         known = _by_confidence(self.accepted["known"], lambda a: a.rec)
-        n_new, n_known = min(len(new), QUOTA_NEW), min(len(known), QUOTA_KNOWN)
-        spare = QUOTA_NEW + QUOTA_KNOWN - n_new - n_known
+        quota_new, quota_known = self.ctx.quota_new, self.ctx.quota_known
+        n_new, n_known = min(len(new), quota_new), min(len(known), quota_known)
+        spare = quota_new + quota_known - n_new - n_known
         extra_known = min(spare, len(known) - n_known)
         extra_new = min(spare - extra_known, len(new) - n_new)
         return new[: n_new + extra_new] + known[: n_known + extra_known]
@@ -357,7 +372,7 @@ def select(ctx: SelectionContext) -> SelectionResult:
     tracks = s.compose()
     s.stats.accepted = len(tracks)
     s.stats.fallbacks = sum(1 for t in tracks if t.source == "fallback")
-    if len(tracks) < MIN_TOTAL:
-        raise InsufficientTracks(len(tracks), s.stats, s.rejections)
+    if len(tracks) < ctx.min_total():
+        raise InsufficientTracks(len(tracks), s.stats, s.rejections, ctx.min_total())
     ctx.rng.shuffle(tracks)
     return SelectionResult(tracks, s.stats, s.rejections)

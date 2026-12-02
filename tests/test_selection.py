@@ -582,3 +582,16 @@ def test_more_artists_requests_rotate_through_the_seeds():
     assert len(asked) == 3  # one per round, then the rounds run out
     assert all(len(s) == 6 for s in asked)
     assert asked[0] != asked[1]  # seeds already asked go to the back of the queue
+
+
+def test_quotas_and_minimum_follow_the_settings():
+    ctx = make_ctx(quota_new=20, quota_known=5)
+    result = select(ctx)
+    assert by_category(result) == {"new": 20, "known": 5}
+    assert ctx.min_total() == 15  # 60 % of 25
+
+
+def test_default_quotas_keep_the_30_track_minimum():
+    from scout.selection import MIN_TOTAL
+
+    assert make_ctx().min_total() == MIN_TOTAL == 30

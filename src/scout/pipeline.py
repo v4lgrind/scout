@@ -56,8 +56,8 @@ ALLTIME_TOP = 150
 # Most listened artists, sent only as a hint: validation filters every known artist afterwards,
 # and a long hard "do not recommend" list made thinking models loop while checking it.
 EXCLUDED_KNOWN = 150
-NEW_SEEDS = 17
-KNOWN_ARTISTS = 13
+# Seeds and known artists asked for, per playlist place: about 30 % extra to cover rejections.
+SEED_RATIO = 1.3
 PLAYED_TITLES = 40
 LB_DOWN_WARNING = "ListenBrainz unavailable, using local history"
 LIBRARY_DOWN_WARNING = "Library unavailable, verdicts postponed"
@@ -225,8 +225,15 @@ def _known(conn: sqlite3.Connection, library: list[LibTrack]) -> tuple[KnownSets
     return known, library_played
 
 
+def seeds_for(quota_new: int) -> int:
+    """Seed artists for a new-artist quota: up to 3 artists each, with ~30 % to spare (40 -> 17)."""
+    return round(quota_new * SEED_RATIO / 3)
+
+
 def _context(deps: Deps, now_ts: int, library: list[LibTrack]) -> SelectionContext:
     conn = deps.conn
+    quota_new = int(deps.settings.get("new_tracks"))
+    quota_known = int(deps.settings.get("known_tracks"))
     known, library_played = _known(conn, library)
     recent = top_artists(conn, now_ts - RECENT_DAYS * 86400, RECENT_TOP)
     alltime = top_artists(conn, None, ALLTIME_TOP)
@@ -239,11 +246,11 @@ def _context(deps: Deps, now_ts: int, library: list[LibTrack]) -> SelectionConte
         excluded=[a.name for a in top_artists(conn, None, EXCLUDED_KNOWN)],
     )
     seeds = pick_seeds(
-        recent, alltime, successes, recently_used_seeds(conn, now_ts), NEW_SEEDS, deps.rng
+        recent, alltime, successes, recently_used_seeds(conn, now_ts), seeds_for(quota_new), deps.rng
     )
     known_list = [
         (a, played_titles(conn, a, PLAYED_TITLES))
-        for a in pick_known_artists(recent, KNOWN_ARTISTS, deps.rng)
+        for a in pick_known_artists(recent, round(quota_known * SEED_RATIO), deps.rng)
     ]
     return SelectionContext(
         mb=deps.mb,
@@ -259,6 +266,8 @@ def _context(deps: Deps, now_ts: int, library: list[LibTrack]) -> SelectionConte
         library_played=library_played,
         rng=deps.rng,
         tools_enabled=bool(deps.settings.get("llm_tools")),
+        quota_new=quota_new,
+        quota_known=quota_known,
     )
 
 

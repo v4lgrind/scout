@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `NEW_TRACKS` and `KNOWN_TRACKS`: playlist size per category (40 and 10 by default).
 - `LLM_EXTRA_BODY`: extra JSON options for every LLM request (e.g. to turn off thinking).
 - With tools, the model replies DONE after its checks and writes its answer once.
 - A "more artists" request when the new-artist quota is not met and nothing is left to replace.

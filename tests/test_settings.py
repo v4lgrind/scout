@@ -216,3 +216,11 @@ def test_extra_body_setting_must_be_a_json_object(conn):
     good = '{"chat_template_kwargs": {"enable_thinking": false}}'
     assert save_settings(conn, Settings.load(conn, {}), {"llm_extra_body": good}) == {}
     assert Settings.load(conn, {}).get("llm_extra_body") == good
+
+
+def test_quotas_are_bounded(conn):
+    errors = save_settings(conn, Settings.load(conn, {}), {"new_tracks": "101", "known_tracks": "-1"})
+    assert set(errors) == {"new_tracks", "known_tracks"}
+    assert save_settings(conn, Settings.load(conn, {}), {"new_tracks": "20", "known_tracks": "5"}) == {}
+    s = Settings.load(conn, {})
+    assert (s.get("new_tracks"), s.get("known_tracks")) == (20, 5)

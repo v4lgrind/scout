@@ -422,3 +422,9 @@ def test_musicbrainz_outage_keeps_partial_stats(conn):
     assert stats["proposals"] > 0 and stats["mb_unavailable"] == 3
 
 
+
+
+def test_seed_counts_follow_the_quotas():
+    from scout.pipeline import seeds_for
+
+    assert seeds_for(40) == 17 and seeds_for(20) == 9 and seeds_for(0) == 0
