@@ -15,7 +15,7 @@ from .settings import Settings
 
 logger = logging.getLogger(__name__)
 
-Event = Literal["playlist_published", "playlist_recreated", "run_failed", "housekeeping_error", "test"]
+Event = Literal["playlist_published", "playlist_recreated", "run_failed", "housekeeping_error", "downloads_done", "test"]
 WEBHOOK_TIMEOUT = 10
 
 

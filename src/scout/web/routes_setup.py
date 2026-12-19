@@ -278,6 +278,7 @@ SETTINGS_TABS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "library": (
         ("jellyfin", ("jellyfin_url", "jellyfin_api_key", "jellyfin_user", "jellyfin_explo_path")),
+        ("slskd", ("slskd_url", "slskd_api_key", "slskd_downloads_path")),
         ("housekeeping", ("housekeeping_mode", "housekeeping_days", "keep_destination", "housekeeping_time")),
     ),
     "notifications": (

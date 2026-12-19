@@ -62,6 +62,24 @@ class JellyfinLibrary:
         except httpx.HTTPError as exc:
             raise LibraryUnavailable(f"Jellyfin request failed: {exc}") from exc
 
+    def replace_playlist(self, name: str, item_ids: list[str]) -> str:
+        """Delete the user's playlists called ``name`` and create it again with these tracks."""
+        user_id = self._user_id()
+        found = self._get(f"/Users/{user_id}/Items", {"IncludeItemTypes": "Playlist", "Recursive": "true"})
+        try:
+            for playlist in found.get("Items") or []:
+                if playlist.get("Name", "").casefold() == name.casefold():
+                    self._http.delete(f"{self._base}/Items/{playlist['Id']}", headers=self._headers).raise_for_status()
+            resp = self._http.post(
+                self._base + "/Playlists",
+                json={"Name": name, "Ids": item_ids, "UserId": user_id, "MediaType": "Audio"},
+                headers=self._headers,
+            )
+            resp.raise_for_status()
+            return str(resp.json()["Id"])
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            raise LibraryUnavailable(f"Jellyfin playlist update failed: {exc}") from exc
+
     def refresh(self) -> None:
         """Ask Jellyfin to scan its libraries (it returns at once and scans in the background)."""
         self._post("/Library/Refresh")

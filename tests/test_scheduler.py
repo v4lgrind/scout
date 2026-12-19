@@ -206,7 +206,7 @@ def test_reschedule_replaces_weekly_job(conn):
     reschedule(scheduler, make_settings(conn, SCHEDULE_DAY="fri", SCHEDULE_TIME="08:30", TZ="UTC"))
     fields = {f.name: str(f) for f in scheduler.get_job("weekly").trigger.fields}
     assert (fields["day_of_week"], fields["hour"], fields["minute"]) == ("fri", "8", "30")
-    assert {j.id for j in scheduler.get_jobs()} == {"weekly", "nightly", "housekeeping"}
+    assert {j.id for j in scheduler.get_jobs()} == {"weekly", "nightly", "housekeeping", "night-downloads"}
 
 
 def test_default_retry_adds_date_job(conn):
@@ -390,3 +390,110 @@ def test_a_final_failure_sends_run_failed(conn, monkeypatch):
     h = Harness(conn, monkeypatch, [result(status="failed", error="LLM down")], RETRY_COUNT="0")
     h.runner.scheduled_attempt(1)
     assert [n.event for n in h.events] == ["run_failed"]
+
+
+SLSKD = {"SLSKD_URL": "http://slskd:5030", "SLSKD_API_KEY": "k", "NOTIFY_ON_SUCCESS": "true"}
+
+
+class DownloadHarness(Harness):
+    def __init__(self, conn, monkeypatch, results=(), job_result=None, **env):
+        super().__init__(conn, monkeypatch, results, **env)
+        self.passes = []
+        self.job_result = job_result or sched.download_job.JobResult(done=38, total=50, in_jellyfin=37)
+        self.runner._download = self.fake_download
+        self.runner._spawn = lambda fn: fn()
+
+    def fake_download(self, deps, run_id, pass_no, update_playlist=True):
+        self.passes.append((run_id, pass_no, update_playlist))
+        return self.job_result
+
+
+def add_suggestions(conn, run_id, n=2):
+    conn.execute("INSERT INTO runs (id, trigger, started_at, status) VALUES (?, 'manual', 1, 'success')", (run_id,))
+    for i in range(n):
+        conn.execute(
+            "INSERT INTO suggestions (run_id, category, seed, artist_name, artist_mbid, title, recording_mbid, "
+            "reason, confidence, source) VALUES (?, 'new', 's', 'A', 'a', ?, ?, 'r', 'high', 'llm')",
+            (run_id, f"T{i}", f"r{run_id}{i}"),
+        )
+    conn.commit()
+
+
+def test_published_run_is_downloaded_and_one_notification_counts_the_tracks(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    h = DownloadHarness(conn, monkeypatch, [result()], **SLSKD)
+    h.runner.scheduled_attempt(1)
+    assert h.passes == [(1, 1, True)]
+    assert conn.execute("SELECT count(*) FROM downloads").fetchone()[0] == 2
+    assert h.notes == [("Discovery playlist ready",
+                        "37/50 tracks in Jellyfin: https://listenbrainz.org/playlist/mbid1")]
+    assert h.events[0].event == "downloads_done"
+
+
+def test_without_slskd_the_publish_notification_stays(conn, monkeypatch):
+    h = DownloadHarness(conn, monkeypatch, [result()], NOTIFY_ON_SUCCESS="true")
+    h.runner.scheduled_attempt(1)
+    assert h.passes == []
+    assert h.events[0].event == "playlist_published"
+
+
+def test_manual_run_downloads_without_notifying(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    h = DownloadHarness(conn, monkeypatch, [result()], **SLSKD)
+    h.runner._spawn = lambda fn: fn()
+    monkeypatch.setattr(sched.threading, "Thread", lambda target, args, daemon: type(
+        "T", (), {"start": lambda self: target(*args)})())
+    h.runner.run_manual()
+    assert h.passes == [(1, 1, True)] and h.notes == []
+
+
+def test_night_pass_retries_missing_tracks_once_and_only_the_latest_run_updates_the_playlist(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    add_suggestions(conn, 2)
+    for run_id in (1, 2):
+        sched.downloads.queue(conn, run_id, now_ts=0)
+    conn.execute("UPDATE downloads SET status = 'missing'")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+
+    h.runner.night_downloads()
+    assert h.passes == [(1, 2, False), (2, 2, True)]
+    assert [tuple(r) for r in conn.execute("SELECT DISTINCT status, pass_no FROM downloads")] == [("pending", 2)]
+
+    conn.execute("UPDATE downloads SET status = 'missing'")
+    conn.commit()
+    h.runner.night_downloads()
+    assert len(h.passes) == 2  # a track gets one night pass only
+    assert h.notes == []
+
+
+def test_restart_resumes_the_interrupted_pass_without_requeueing(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    conn.execute("INSERT INTO kv (key, value) VALUES ('download_pass', '{\"run_id\": 1, \"pass_no\": 2, \"started_at\": 5}')")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    assert h.runner.resume_downloads() is True
+    assert h.passes == [(1, 2, True)]
+    assert conn.execute("SELECT count(*) FROM downloads").fetchone()[0] == 0
+
+
+def test_a_pass_already_running_is_not_started_twice(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    with h.runner.download_lock:
+        h.runner.start_download(1, notify_url="u")
+        h.runner.night_downloads()
+    assert h.passes == [] and h.notes == []
+
+
+def test_crashing_download_is_logged_not_raised(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    h.runner._download = boom
+    h.runner.start_download(1, notify_url="u")
+    h.runner.night_downloads()
+    assert not h.runner.download_lock.locked() and h.notes == []

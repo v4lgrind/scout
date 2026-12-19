@@ -168,3 +168,29 @@ def test_set_favorite_failure_raises_library_unavailable():
     respx.post(f"{URL}/Users/u1/FavoriteItems/x").respond(500)
     with pytest.raises(LibraryUnavailable):
         make().set_favorite("x")
+
+
+@respx.mock
+def test_replace_playlist_deletes_the_old_one_and_creates_it_again():
+    respx.get(f"{URL}/Users").respond(200, json=[{"Id": "u1", "Name": "Alice"}])
+    listing = respx.get(f"{URL}/Users/u1/Items").respond(200, json={"Items": [
+        {"Id": "old", "Name": "scout"}, {"Id": "keep", "Name": "Scouting"}]})
+    deleted = respx.delete(f"{URL}/Items/old").respond(204)
+    created = respx.post(f"{URL}/Playlists").respond(200, json={"Id": "new"})
+
+    assert make().replace_playlist("Scout", ["a", "b"]) == "new"
+
+    assert listing.calls[0].request.url.params["IncludeItemTypes"] == "Playlist"
+    assert deleted.called
+    import json
+    assert json.loads(created.calls[0].request.content) == {
+        "Name": "Scout", "Ids": ["a", "b"], "UserId": "u1", "MediaType": "Audio"}
+
+
+@respx.mock
+def test_replace_playlist_fails_cleanly():
+    respx.get(f"{URL}/Users").respond(200, json=[{"Id": "u1", "Name": "Alice"}])
+    respx.get(f"{URL}/Users/u1/Items").respond(200, json={"Items": []})
+    respx.post(f"{URL}/Playlists").respond(500)
+    with pytest.raises(LibraryUnavailable):
+        make().replace_playlist("Scout", ["a"])

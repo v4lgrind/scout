@@ -53,6 +53,9 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("jellyfin_api_key", "JELLYFIN_API_KEY", None, secret=True, group="jellyfin"),
     FieldDef("jellyfin_user", "JELLYFIN_USER", None, group="jellyfin"),
     FieldDef("jellyfin_explo_path", "JELLYFIN_EXPLO_PATH", "/music/explo/", group="jellyfin"),
+    FieldDef("slskd_url", "SLSKD_URL", None, group="slskd"),
+    FieldDef("slskd_api_key", "SLSKD_API_KEY", None, secret=True, group="slskd"),
+    FieldDef("slskd_downloads_path", "SLSKD_DOWNLOADS_PATH", "/slskd-downloads/", group="slskd"),
     FieldDef(
         "housekeeping_mode", "HOUSEKEEPING_MODE", "off",
         kind="choice", choices=("off", "dry_run", "on"), group="housekeeping",
@@ -191,6 +194,9 @@ class Settings:
 
     def is_configured(self) -> bool:
         return all(self.has(f.key) for f in FIELDS if f.required)
+
+    def slskd_configured(self) -> bool:
+        return all(self.has(k) for k in ("slskd_url", "slskd_api_key"))
 
     def library_configured(self) -> bool:
         return all(self.has(k) for k in ("jellyfin_url", "jellyfin_api_key", "jellyfin_user"))

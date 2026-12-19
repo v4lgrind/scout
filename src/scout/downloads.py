@@ -97,6 +97,16 @@ def runs_with_missing(conn: sqlite3.Connection, pass_no: int) -> list[int]:
     return [r[0] for r in rows]
 
 
+def done_paths(conn: sqlite3.Connection, run_id: int) -> list[str]:
+    """Where the run's downloaded tracks were filed, in playlist order."""
+    rows = conn.execute(
+        "SELECT d.path FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id "
+        "WHERE s.run_id = ? AND d.status = 'done' AND d.path IS NOT NULL ORDER BY s.id",
+        (run_id,),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
 def summary(conn: sqlite3.Connection, run_id: int) -> dict[str, int]:
     rows = conn.execute(
         "SELECT d.status, count(*) FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id "

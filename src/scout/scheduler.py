@@ -13,7 +13,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
-from . import housekeeping, notify
+from . import download_job, downloads, housekeeping, notify
 from .pipeline import Deps, RunResult, create_run, prefetch, run_generation
 from .reset import reset_recommendations
 from .settings import Settings
@@ -24,11 +24,17 @@ T = TypeVar("T")
 WEEKLY_JOB = "weekly"
 NIGHTLY_JOB = "nightly"
 HOUSEKEEPING_JOB = "housekeeping"
+NIGHT_DOWNLOADS_JOB = "night-downloads"
 # A late scheduler (sleeping host, slow start) still runs the job, once, within 6 hours.
 JOB_OPTIONS = {"misfire_grace_time": 6 * 3600, "coalesce": True}
 PLAYLIST_URL = "https://listenbrainz.org/playlist/"
 
 Notifier = Callable[[Settings, notify.Notification], bool]
+DownloadJob = Callable[..., download_job.JobResult]
+
+
+def _in_thread(fn: Callable[[], None]) -> None:
+    threading.Thread(target=fn, daemon=True).start()
 
 
 class Runner:
@@ -39,6 +45,8 @@ class Runner:
         notifier: Notifier = notify.send,
         schedule_retry: Callable[[datetime, int], None] | None = None,
         now: Callable[[], datetime] | None = None,
+        download: DownloadJob = download_job.run,
+        spawn: Callable[[Callable[[], None]], None] = _in_thread,
     ) -> None:
         self._deps_factory = deps_factory
         self._settings_loader = settings_loader
@@ -47,6 +55,10 @@ class Runner:
         # The one place allowed to read the clock.
         self.now = now or (lambda: datetime.now(ZoneInfo(str(settings_loader().get("timezone")))))
         self.lock = threading.Lock()
+        # Downloads take up to 2 h a pass: their own lock, so runs and housekeeping are not blocked.
+        self.download_lock = threading.Lock()
+        self._download = download
+        self._spawn = spawn
         self._thread: threading.Thread | None = None
 
     @staticmethod
@@ -99,13 +111,16 @@ class Runner:
         return run_id
 
     def _manual_worker(self, deps: Deps, run_id: int) -> None:
+        result = None
         try:
-            run_generation(deps, "manual", run_id=run_id)
+            result = run_generation(deps, "manual", run_id=run_id)
         except Exception:
             logger.exception("Manual run %s crashed", run_id)
         finally:
             self._close(deps)
             self.lock.release()
+        if result is not None and result.status == "success":
+            self.start_download(result.run_id, notify_url=None)
 
     @staticmethod
     def _close(deps: Deps) -> None:
@@ -191,6 +206,85 @@ class Runner:
         thread.start()
         return True
 
+    def start_download(self, run_id: int, notify_url: str | None) -> bool:
+        """Queue a published run's tracks and download them in the background (pass 1).
+        ``notify_url``: the playlist to point to in the notification, None for no notification."""
+        if not self._settings_loader().slskd_configured():
+            return False
+        self._spawn(lambda: self._download_pass(run_id, 1, notify_url, prepare=True))
+        return True
+
+    def resume_downloads(self) -> bool:
+        """After a restart, finish the pass that was interrupted."""
+        deps = self._deps_factory()
+        try:
+            interrupted = download_job.resumable(deps)
+        finally:
+            self._close(deps)
+        if interrupted is None or not self._settings_loader().slskd_configured():
+            return False
+        run_id, pass_no = interrupted
+        self._spawn(lambda: self._download_pass(run_id, pass_no, None, prepare=False))
+        return True
+
+    def _download_pass(self, run_id: int, pass_no: int, notify_url: str | None, prepare: bool) -> None:
+        if not self.download_lock.acquire(blocking=False):
+            # shortcut: a run published while the last one still downloads waits for the night pass.
+            logger.warning("Download of run %s skipped: another download pass is running", run_id)
+            return
+        try:
+            deps = self._deps_factory()
+            try:
+                if prepare:
+                    downloads.queue(deps.conn, run_id, int(self.now().timestamp()))
+                result = self._download(deps, run_id, pass_no)
+            finally:
+                self._close(deps)
+        except Exception:
+            logger.exception("Download pass %s of run %s crashed", pass_no, run_id)
+            return
+        finally:
+            self.download_lock.release()
+        logger.info("Download pass %s of run %s: %s", pass_no, run_id, result)
+        if notify_url is not None:
+            self._notify_downloads(result, notify_url)
+
+    def _notify_downloads(self, result: download_job.JobResult, url: str) -> None:
+        settings = self._settings_loader()
+        if not settings.get("notify_on_success"):
+            return
+        year, week, _ = self.now().isocalendar()
+        if result.in_jellyfin is None:
+            message = f"{result.done}/{result.total} tracks downloaded: {url}"
+        else:
+            message = f"{result.in_jellyfin}/{result.total} tracks in Jellyfin: {url}"
+        self._notify(settings, notify.Notification(
+            "downloads_done", "Discovery playlist ready", message, url, result.done, f"{year}-W{week:02d}",
+        ))
+
+    def night_downloads(self) -> None:
+        """Second pass: retry the tracks the first pass missed, silently. Never raises."""
+        if not self._settings_loader().slskd_configured():
+            return
+        if not self.download_lock.acquire(blocking=False):
+            logger.warning("Night download pass skipped: a download pass is running")
+            return
+        try:
+            deps = self._deps_factory()
+            try:
+                runs = downloads.runs_with_missing(deps.conn, pass_no=1)
+                latest = deps.conn.execute("SELECT max(run_id) FROM suggestions").fetchone()[0]
+                for run_id in runs:
+                    downloads.retry_missing(deps.conn, run_id, 2, int(self.now().timestamp()))
+                    # The Jellyfin playlist only shows the latest run.
+                    self._download(deps, run_id, 2, update_playlist=run_id == latest)
+            finally:
+                self._close(deps)
+        except Exception:
+            logger.exception("Night download pass crashed")
+        finally:
+            self.download_lock.release()
+
     def reset(self, delete_files: bool) -> dict[str, object] | None:
         """Start over: optionally delete downloads (not favorites), then forget recommendations.
         None if a run is in progress."""
@@ -221,12 +315,13 @@ class Runner:
         iso_week = f"{year}-W{week:02d}"
         if result is not None and result.status == "success":
             url = f"{PLAYLIST_URL}{result.playlist_mbid}"
+            downloading = self.start_download(result.run_id, notify_url=url)
             if result.recreated:
                 self._notify(settings, notify.Notification(
                     "playlist_recreated", "Discovery playlist recreated",
                     f"Re-import it in Explo: {url}", url, result.tracks, iso_week,
                 ))
-            elif settings.get("notify_on_success"):
+            elif settings.get("notify_on_success") and not downloading:  # the download notifies
                 self._notify(settings, notify.Notification(
                     "playlist_published", "Discovery playlist ready",
                     f"{result.tracks} tracks published: {url}", url, result.tracks, iso_week,
@@ -293,6 +388,9 @@ def build_scheduler(runner: Runner, settings: Settings) -> BackgroundScheduler:
     scheduler.add_job(
         runner.housekeeping, _housekeeping_trigger(settings), id=HOUSEKEEPING_JOB, **JOB_OPTIONS
     )
+    scheduler.add_job(
+        runner.night_downloads, _nightly_trigger(settings), id=NIGHT_DOWNLOADS_JOB, **JOB_OPTIONS
+    )
     runner.attach(scheduler)
     return scheduler
 
@@ -301,3 +399,4 @@ def reschedule(scheduler: BackgroundScheduler, settings: Settings) -> None:
     scheduler.reschedule_job(WEEKLY_JOB, trigger=_weekly_trigger(settings))
     scheduler.reschedule_job(NIGHTLY_JOB, trigger=_nightly_trigger(settings))
     scheduler.reschedule_job(HOUSEKEEPING_JOB, trigger=_housekeeping_trigger(settings))
+    scheduler.reschedule_job(NIGHT_DOWNLOADS_JOB, trigger=_nightly_trigger(settings))
