@@ -525,3 +525,15 @@ def test_crashing_download_is_logged_not_raised(conn, monkeypatch):
     assert sched.downloads.runs_with_missing(conn, pass_no=1) == [1]
     h.runner.night_downloads()
     assert not h.runner.download_lock.locked()
+
+
+def test_retry_puts_missing_tracks_back_and_downloads_them(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    sched.downloads.queue(conn, 1, now_ts=0)
+    conn.execute("UPDATE downloads SET status = 'missing' WHERE suggestion_id = 1")
+    conn.execute("UPDATE downloads SET status = 'done' WHERE suggestion_id = 2")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    assert h.runner.retry_downloads(1) == 1
+    assert h.passes == [(1, sched.RETRY_PASS, True)] and h.notes == []
+    assert h.runner.retry_downloads(1) == 0  # the fake pass left it pending: nothing missing now

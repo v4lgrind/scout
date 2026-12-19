@@ -6,6 +6,13 @@
 {% if tracks and not published_at %}<p class="hint">{{ t("week.unpublished") }}</p>{% endif %}
 {% if tracks %}
 <p class="hint legend">{{ t("week.legend") }}</p>
+{% if can_retry %}
+<form method="post" action="/runs/{{ run_id }}/retry-downloads" class="notify-test">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="secondary">{{ t("download.retry") }}</button>
+  <p class="hint">{{ t("download.retry_hint") }}</p>
+</form>
+{% endif %}
 {% for category, items in sections if items %}
 <h2>{{ t("week.section." ~ category) }} <span class="hint">({{ items | length }})</span></h2>
 <ul class="tracks">
@@ -15,7 +22,10 @@
       <strong>{{ tr.artist_name }}</strong> — {{ tr.title }}
       {% if tr.liked %}<span class="liked" role="img" aria-label="{{ t("track.liked") }}">❤</span>{% endif %}
       <span class="badge badge-{{ tr.verdict }}">{{ t("verdict." ~ tr.verdict) }}</span>
-      {% if library and published_at %}
+      {% if tr.download_status == "done" %}<span class="jf jf-in" title="{{ t("download.done") }}" aria-label="{{ t("download.done") }}">✔</span>
+      {% elif tr.download_status == "missing" %}<span class="jf jf-never" title="{{ t("download.missing") }}: {{ tr.download_error }}" aria-label="{{ t("download.missing") }}">✖</span>
+      {% elif tr.download_status %}<span class="jf jf-wait" title="{{ t("download.wait") }}" aria-label="{{ t("download.wait") }}">…</span>
+      {% elif library and published_at %}
         {% if tr.seen %}<span class="jf jf-in" title="{{ t("jellyfin.in") }}" aria-label="{{ t("jellyfin.in") }}">✔</span>
         {% elif tr.verdict == "void" %}<span class="jf jf-never" title="{{ t("jellyfin.never") }}" aria-label="{{ t("jellyfin.never") }}">✖</span>
         {% else %}<span class="jf jf-wait" title="{{ t("jellyfin.wait") }}" aria-label="{{ t("jellyfin.wait") }}">…</span>{% endif %}

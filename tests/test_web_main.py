@@ -452,3 +452,54 @@ def test_week_page_shows_the_jellyfin_state_only_with_a_library(conn):
     assert t("jellyfin.in") not in client.get(f"/runs/{run_id}/tracks").text
     save_settings(conn, Settings.load(conn, {}), {"jellyfin_url": "http://jf", "jellyfin_api_key": "k", "jellyfin_user": "a"})
     assert t("jellyfin.in") in client.get(f"/runs/{run_id}/tracks").text
+
+
+class RetryRunner(FakeRunner):
+    def __init__(self):
+        super().__init__()
+        self.retried = []
+
+    def retry_downloads(self, run_id):
+        self.retried.append(run_id)
+        return 1
+
+
+def week_with_downloads(conn):
+    run_id = add_run(conn)
+    for i in range(3):
+        add_sug(conn, run_id, published=ts(2026, 11, 22), title=f"Song {i}", mbid=f"rec-{i}")
+    ids = [r[0] for r in conn.execute("SELECT id FROM suggestions WHERE run_id = ? ORDER BY id", (run_id,))]
+    conn.executemany(
+        "INSERT INTO downloads (suggestion_id, status, error, updated_at) VALUES (?, ?, ?, 0)",
+        [(ids[0], "done", None), (ids[1], "downloading", None), (ids[2], "missing", "no matching file on Soulseek")],
+    )
+    conn.commit()
+    return run_id
+
+
+def test_week_shows_each_download_state_and_a_retry_button(conn):
+    run_id = week_with_downloads(conn)
+    configure(conn, password=None)
+    env = {"AUTH_DISABLED": "true", "SLSKD_URL": "http://slskd", "SLSKD_API_KEY": "k"}
+    runner = RetryRunner()
+    client = client_for(conn, env, runner=runner)
+    page = client.get(f"/runs/{run_id}/tracks").text
+    for key in ("download.done", "download.wait", "download.missing"):
+        assert t(key) in page
+    assert "no matching file on Soulseek" in page
+    assert f'action="/runs/{run_id}/retry-downloads"' in page
+
+    r = client.post(f"/runs/{run_id}/retry-downloads", data={"csrf": csrf(client, f"/runs/{run_id}/tracks")})
+    assert r.status_code == 303 and r.headers["location"] == f"/runs/{run_id}/tracks"
+    assert runner.retried == [run_id]
+    assert t("download.retry_started", count=1) in client.get(f"/runs/{run_id}/tracks").text
+
+
+def test_no_retry_button_when_nothing_is_missing(conn):
+    run_id = week_with_downloads(conn)
+    conn.execute("UPDATE downloads SET status = 'done'")
+    conn.commit()
+    configure(conn, password=None)
+    client = client_for(conn, {"AUTH_DISABLED": "true", "SLSKD_URL": "http://slskd", "SLSKD_API_KEY": "k"},
+                        runner=RetryRunner())
+    assert "retry-downloads" not in client.get(f"/runs/{run_id}/tracks").text

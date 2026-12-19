@@ -25,6 +25,7 @@ WEEKLY_JOB = "weekly"
 NIGHTLY_JOB = "nightly"
 HOUSEKEEPING_JOB = "housekeeping"
 NIGHT_DOWNLOADS_JOB = "night-downloads"
+RETRY_PASS = 3  # pass number of the Retry button: the night pass only retries pass 1
 # A late scheduler (sleeping host, slow start) still runs the job, once, within 6 hours.
 JOB_OPTIONS = {"misfire_grace_time": 6 * 3600, "coalesce": True}
 PLAYLIST_URL = "https://listenbrainz.org/playlist/"
@@ -287,6 +288,19 @@ class Runner:
         self._notify(settings, notify.Notification(
             "downloads_done", "Discovery playlist ready", message, url, result.done, iso_week,
         ))
+
+    def retry_downloads(self, run_id: int) -> int:
+        """Retry button: queue the run's missing tracks again and download them; how many."""
+        if not self._settings_loader().slskd_configured():
+            return 0
+        deps = self._deps_factory()
+        try:
+            count = downloads.retry_missing(deps.conn, run_id, RETRY_PASS, int(self.now().timestamp()))
+        finally:
+            self._close(deps)
+        if count:
+            self._spawn(lambda: self._download_pass(run_id, RETRY_PASS))
+        return count
 
     def night_downloads(self) -> None:
         """Second pass: retry the tracks the first pass missed, silently. Never raises."""

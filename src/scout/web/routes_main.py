@@ -75,6 +75,13 @@ def run_now(request: Request, form: CsrfForm) -> Response:
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
+@router.post("/runs/{run_id}/retry-downloads")
+def retry_downloads(request: Request, run_id: int, form: CsrfForm) -> Response:
+    count = request.app.state.runner.retry_downloads(run_id)
+    request.session["flash"] = t("download.retry_started", count=count) if count else t("download.retry_none")
+    return RedirectResponse(f"/runs/{run_id}/tracks", status_code=303)
+
+
 @router.get("/runs/{run_id}/tracks")
 def week(request: Request, run_id: int) -> Response:
     conn = request.app.state.conn
@@ -97,6 +104,7 @@ def week(request: Request, run_id: int) -> Response:
         sections=[(c, [tr for tr in tracks if tr.category == c]) for c in ("new", "known")],
         tracks=tracks,
         library=settings.library_configured(),
+        can_retry=settings.slskd_configured() and any(tr.download_status == "missing" for tr in tracks),
         rejections=queries.rejection_counts(conn, run_id),
         valid_rate=stats.get("valid_rate"),
     )
