@@ -76,8 +76,9 @@ def test_next_publish_voids_tracks_that_could_not_be_downloaded(conn):
 
     assert lb.write_calls()[-1] == ("replace_playlist_tracks", "playlist-1", ["B-r0", "B-r1", "B-r2"])
     assert result.playlist_mbid == "playlist-1" and result.recreated is False
+    # Replaced an hour later: the first week was never really offered.
     assert [(r["verdict"], r["verdict_signal"]) for r in rows(conn, 1)] == [
-        ("void", "superseded"), ("pending", None), ("pending", None)]
+        ("void", "never_downloaded"), ("void", "superseded"), ("void", "superseded")]
     assert [(r["verdict"], r["published_at"]) for r in rows(conn, 2)] == [
         ("pending", int(SUNDAY_22.timestamp()))
     ] * 3
@@ -94,3 +95,31 @@ def test_deleted_playlist_recreated(conn):
     assert [c[0] for c in lb.write_calls()] == ["create_playlist"]
     assert result.recreated is True
     assert kv_get(conn, "playlist_mbid") == result.playlist_mbid == "playlist-1"
+
+
+def test_next_week_keeps_downloaded_tracks_and_voids_missing_ones(conn):
+    lb = FakeLB()
+    first, second = tracks("A"), tracks("B")
+    new_run(conn, 1, first)
+    publish_playlist(conn, lb, settings(conn), first, 1, SUNDAY_21)
+    ids = [r[0] for r in conn.execute("SELECT id FROM suggestions WHERE run_id = 1 ORDER BY id")]
+    conn.executemany("INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (?, ?, 0)",
+                     [(ids[0], "missing"), (ids[1], "done")])
+    new_run(conn, 2, second)
+    publish_playlist(conn, lb, settings(conn), second, 2, datetime(2026, 12, 6, 21, 0, tzinfo=PARIS))
+    assert [(r["verdict"], r["verdict_signal"]) for r in rows(conn, 1)] == [
+        ("void", "never_downloaded"), ("pending", None), ("pending", None)]
+
+
+def test_replacing_a_week_stops_its_downloads(conn):
+    lb = FakeLB()
+    first, second = tracks("A"), tracks("B")
+    new_run(conn, 1, first)
+    publish_playlist(conn, lb, settings(conn), first, 1, SUNDAY_21)
+    ids = [r[0] for r in conn.execute("SELECT id FROM suggestions WHERE run_id = 1 ORDER BY id")]
+    conn.executemany("INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (?, ?, 0)",
+                     [(ids[0], "downloading"), (ids[1], "pending"), (ids[2], "done")])
+    new_run(conn, 2, second)
+    publish_playlist(conn, lb, settings(conn), second, 2, SUNDAY_22)
+    assert [r[0] for r in conn.execute("SELECT status FROM downloads ORDER BY suggestion_id")] == [
+        "missing", "missing", "done"]

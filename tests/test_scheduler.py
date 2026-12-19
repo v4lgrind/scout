@@ -463,7 +463,8 @@ def test_night_pass_retries_missing_tracks_once_and_only_the_latest_run_updates_
     conn.execute("UPDATE downloads SET status = 'missing'")
     conn.commit()
     h.runner.night_downloads()
-    assert len(h.passes) == 2  # a track gets one night pass only
+    assert h.passes[2:] == [(2, 2, True)]  # nothing retried again; the latest playlist is refreshed
+    assert {r[0] for r in conn.execute("SELECT status FROM downloads")} == {"missing"}
     assert h.notes == []
 
 
@@ -559,7 +560,17 @@ def test_night_pass_skips_runs_already_superseded(conn, monkeypatch):
     conn.commit()
     h = DownloadHarness(conn, monkeypatch, **SLSKD)
     h.runner.night_downloads()
-    assert h.passes == []
+    assert {r[0] for r in conn.execute("SELECT status FROM downloads")} == {"missing"}  # not retried
+
+
+def test_night_pass_refreshes_a_complete_latest_playlist(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    sched.downloads.queue(conn, 1, now_ts=0)
+    conn.execute("UPDATE downloads SET status = 'done'")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    h.runner.night_downloads()
+    assert h.passes == [(1, 2, True)]
 
 
 def test_a_queued_pass_really_waits_for_the_running_one(conn, monkeypatch):

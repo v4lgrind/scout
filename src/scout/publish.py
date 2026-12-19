@@ -12,6 +12,7 @@ from .models import Accepted
 from .settings import Settings
 
 PLAYLIST_KEY = "playlist_mbid"
+SUPERSEDE_WINDOW = 6 * 86400  # a weekly playlist replaced sooner was not given its week
 
 
 @dataclass
@@ -44,11 +45,24 @@ def publish_playlist(
     else:
         lb.replace_playlist_tracks(mbid, recordings)
 
-    # Tracks Scout could not download leave the playlist unheard: no verdict for them.
+    # Tracks Scout could not download never reached the user: no verdict for them.
     conn.execute(
-        "UPDATE suggestions SET verdict = 'void', verdict_signal = 'superseded', verdict_at = ? "
+        "UPDATE suggestions SET verdict = 'void', verdict_signal = 'never_downloaded', verdict_at = ? "
         "WHERE verdict = 'pending' AND run_id != ? AND id IN "
         "(SELECT suggestion_id FROM downloads WHERE status = 'missing')",
+        (now_ts, run_id),
+    )
+    # A week replaced before it was over (a second run the same week) left the playlists unheard.
+    conn.execute(
+        "UPDATE suggestions SET verdict = 'void', verdict_signal = 'superseded', verdict_at = ? "
+        "WHERE verdict = 'pending' AND run_id != ? AND published_at > ?",
+        (now_ts, run_id, now_ts - SUPERSEDE_WINDOW),
+    )
+    # Its downloads stop: the running pass sees them leave its queue.
+    conn.execute(
+        "UPDATE downloads SET status = 'missing', error = 'replaced by a newer playlist', updated_at = ? "
+        "WHERE status IN ('pending', 'downloading') AND suggestion_id IN "
+        "(SELECT id FROM suggestions WHERE run_id != ? AND verdict = 'void')",
         (now_ts, run_id),
     )
     conn.execute("UPDATE suggestions SET published_at = ? WHERE run_id = ?", (now_ts, run_id))

@@ -161,3 +161,8 @@ def test_downloads_test_needs_the_csrf_token(conn):
     configure(conn, password=None)
     client = client_for(conn, {"AUTH_DISABLED": "true"})
     assert client.post("/downloads/test", data={}).status_code in (400, 403)
+
+
+def test_a_library_on_a_parent_folder_holds_the_discoveries(conn, tmp_path):
+    checks = results(conn, tmp_path, folders=(str(tmp_path),))
+    assert checks[3][1] is True

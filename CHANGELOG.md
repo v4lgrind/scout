@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Explo is no longer needed: the example compose file runs Scout only, `.env` only holds folders,
   and every token is set in the setup wizard.
+- Tracks Scout could not download, and weeks replaced within 6 days (a second run the same week),
+  get no verdict; a replaced week's downloads stop.
 - `JELLYFIN_EXPLO_PATH` is now `DISCOVERIES_PATH` (stored values are migrated); `EXPLO_FETCH_DAY`
   and `EXPLO_FETCH_TIME` are gone.
 - New look: warm light and dark theme with the Nunito Sans font (served locally), orange kept for buttons, cards, pill tabs and coloured verdict pills.

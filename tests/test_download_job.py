@@ -91,3 +91,13 @@ def test_night_pass_of_an_older_run_leaves_the_playlist(conn):
     deps = deps_with_run(conn, library)
     run(deps, 1, 2, update_playlist=False, sleep=lambda s: None, downloader=FakePass(conn, ["/d/a.flac"]))
     assert library.scans == 0 and library.playlists == []
+
+
+def test_a_missing_slskd_folder_stops_the_pass_before_any_download(conn):
+    import pytest
+
+    deps = deps_with_run(conn, None)
+    deps.settings = deps.settings.__class__.load(conn, {"SLSKD_DOWNLOADS_PATH": "/nowhere/slskd",
+                                                       "SLSKD_URL": "http://slskd", "SLSKD_API_KEY": "k"})
+    with pytest.raises(FileNotFoundError, match="not mounted"):
+        run(deps, 1, 1, sleep=lambda s: None)
