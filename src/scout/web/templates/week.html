@@ -22,9 +22,9 @@
       <strong>{{ tr.artist_name }}</strong> — {{ tr.title }}
       {% if tr.liked %}<span class="liked" role="img" aria-label="{{ t("track.liked") }}">❤</span>{% endif %}
       <span class="badge badge-{{ tr.verdict }}">{{ t("verdict." ~ tr.verdict) }}</span>
-      {% if tr.download_status == "done" %}<span class="jf jf-in" title="{{ t("download.done") }}" aria-label="{{ t("download.done") }}">✔</span>
-      {% elif tr.download_status == "missing" %}<span class="jf jf-never" title="{{ t("download.missing") }}: {{ tr.download_error }}" aria-label="{{ t("download.missing") }}">✖</span>
-      {% elif tr.download_status %}<span class="jf jf-wait" title="{{ t("download.wait") }}" aria-label="{{ t("download.wait") }}">…</span>
+      {% if tr.download_status == "done" %}<span class="jf jf-in" role="img" title="{{ t("download.done") }}" aria-label="{{ t("download.done") }}">✔</span>
+      {% elif tr.download_status == "missing" %}{% set why = t("download.missing_because", error=tr.download_error or "?") %}<span class="jf jf-never" role="img" title="{{ why }}" aria-label="{{ why }}">✖</span>
+      {% elif tr.download_status %}<span class="jf jf-wait" role="img" title="{{ t("download.wait") }}" aria-label="{{ t("download.wait") }}">…</span>
       {% elif library and published_at %}
         {% if tr.seen %}<span class="jf jf-in" title="{{ t("jellyfin.in") }}" aria-label="{{ t("jellyfin.in") }}">✔</span>
         {% elif tr.verdict == "void" %}<span class="jf jf-never" title="{{ t("jellyfin.never") }}" aria-label="{{ t("jellyfin.never") }}">✖</span>

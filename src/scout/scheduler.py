@@ -292,15 +292,24 @@ class Runner:
             "downloads_done", "Discovery playlist ready", message, url, result.done, iso_week,
         ))
 
-    def retry_downloads(self, run_id: int) -> int:
-        """Retry button: queue the run's missing tracks again and download them; how many."""
-        if not self._settings_loader().slskd_configured():
-            return 0
-        deps = self._deps_factory()
+    def downloads_running(self) -> bool:
+        return self.download_lock.locked()
+
+    def retry_downloads(self, run_id: int) -> int | None:
+        """Retry button: queue the run's missing tracks again and download them; how many.
+        None when it cannot now: slskd not set up, or a pass running (it would reuse its old
+        search results instead of searching again)."""
+        if not self._settings_loader().slskd_configured() or self.downloads_running():
+            return None
         try:
-            count = downloads.retry_missing(deps.conn, run_id, RETRY_PASS, int(self.now().timestamp()))
-        finally:
-            self._close(deps)
+            deps = self._deps_factory()
+            try:
+                count = downloads.retry_missing(deps.conn, run_id, RETRY_PASS, int(self.now().timestamp()))
+            finally:
+                self._close(deps)
+        except Exception:
+            logger.exception("Could not queue the missing tracks of run %s again", run_id)
+            return None
         if count:
             self._spawn(lambda: self._download_pass(run_id, RETRY_PASS))
         return count

@@ -47,6 +47,9 @@ class FakeRunner:
     def is_running(self):
         return self.running
 
+    def downloads_running(self):
+        return False
+
 
 def published_run(conn, published, verdicts):
     run_id = add_run(conn, started=published - 600)
@@ -487,12 +490,15 @@ def test_week_shows_each_download_state_and_a_retry_button(conn):
     for key in ("download.done", "download.wait", "download.missing"):
         assert t(key) in page
     assert "no matching file on Soulseek" in page
-    assert f'action="/runs/{run_id}/retry-downloads"' in page
+    assert "retry-downloads" not in page  # not while a track is still downloading
+    conn.execute("UPDATE downloads SET status = 'done' WHERE status = 'downloading'")
+    conn.commit()
+    assert f'action="/runs/{run_id}/retry-downloads"' in client.get(f"/runs/{run_id}/tracks").text
 
     r = client.post(f"/runs/{run_id}/retry-downloads", data={"csrf": csrf(client, f"/runs/{run_id}/tracks")})
     assert r.status_code == 303 and r.headers["location"] == f"/runs/{run_id}/tracks"
     assert runner.retried == [run_id]
-    assert t("download.retry_started", count=1) in client.get(f"/runs/{run_id}/tracks").text
+    assert t("download.retry_started_one") in client.get(f"/runs/{run_id}/tracks").text
 
 
 def test_no_retry_button_when_nothing_is_missing(conn):
@@ -503,3 +509,28 @@ def test_no_retry_button_when_nothing_is_missing(conn):
     client = client_for(conn, {"AUTH_DISABLED": "true", "SLSKD_URL": "http://slskd", "SLSKD_API_KEY": "k"},
                         runner=RetryRunner())
     assert "retry-downloads" not in client.get(f"/runs/{run_id}/tracks").text
+
+
+def test_retry_is_hidden_without_slskd_or_during_a_pass_and_refused_when_busy(conn):
+    run_id = week_with_downloads(conn)
+    conn.execute("UPDATE downloads SET status = 'done' WHERE status = 'downloading'")
+    conn.commit()
+    configure(conn, password=None)
+    assert "retry-downloads" not in client_for(conn, {"AUTH_DISABLED": "true"}, runner=RetryRunner()).get(
+        f"/runs/{run_id}/tracks").text
+
+    busy = RetryRunner()
+    busy.downloads_running = lambda: True
+    busy.retry_downloads = lambda run: None
+    client = client_for(conn, {"AUTH_DISABLED": "true", "SLSKD_URL": "http://slskd", "SLSKD_API_KEY": "k"}, runner=busy)
+    assert "retry-downloads" not in client.get(f"/runs/{run_id}/tracks").text
+    client.post(f"/runs/{run_id}/retry-downloads", data={"csrf": csrf(client, "/settings")})
+    assert t("download.retry_busy") in client.get(f"/runs/{run_id}/tracks").text
+
+
+def test_download_error_is_escaped_in_the_page(conn):
+    run_id = week_with_downloads(conn)
+    conn.execute("UPDATE downloads SET error = '<b>\"x' WHERE status = 'missing'")
+    conn.commit()
+    page = logged_in_client(conn).get(f"/runs/{run_id}/tracks").text
+    assert "<b>" not in page and "&lt;b&gt;" in page

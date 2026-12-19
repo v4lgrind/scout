@@ -586,3 +586,15 @@ def test_housekeeping_waits_for_a_download_pass(conn, monkeypatch):
         assert thread.is_alive() and ran == []
     thread.join(timeout=5)
     assert ran == [1]
+
+
+def test_retry_is_refused_while_a_pass_runs_or_without_slskd(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    sched.downloads.queue(conn, 1, now_ts=0)
+    conn.execute("UPDATE downloads SET status = 'missing'")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    with h.runner.download_lock:
+        assert h.runner.retry_downloads(1) is None
+    assert DownloadHarness(conn, monkeypatch).runner.retry_downloads(1) is None
+    assert {r[0] for r in conn.execute("SELECT status FROM downloads")} == {"missing"}
