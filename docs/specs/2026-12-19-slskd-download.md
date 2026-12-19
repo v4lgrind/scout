@@ -1,0 +1,59 @@
+# Scout downloads the playlist through slskd (v0.1, no Explo)
+
+Decided in the grill of 2026-12-03, approach chosen 2026-12-19.
+
+## Goal
+
+Setting up Scout + Explo + slskd + Jellyfin was too hard. Scout downloads the weekly playlist itself
+through the user's existing slskd (Soulseek). Explo is removed. YouTube comes later.
+
+## Behaviour
+
+- Scout publishes the ListenBrainz playlist first (unchanged), then a **background scheduler job**
+  downloads it. Each track's state is stored in a `downloads` table, so a restart resumes the pass, and
+  the night pass and the Retry button reuse the same job.
+- Per track: search slskd for "artist title", keep audio files only, FLAC first then MP3 ≥ 256 kbps,
+  duration within a few seconds of MusicBrainz, no variants (`is_variant`: remix, live…).
+- Persistence (Explo's defaults): up to 3 files per track, a download stalled 15 min is cancelled,
+  2 h max for the pass. A second pass the next night retries the missing tracks only. Then ✖ on the week
+  page and a Retry button.
+- A finished file is moved from slskd's download folder to `Discoveries/Artist/Album/`, its tags are
+  rewritten from MusicBrainz (artist, title, album, MBIDs; cover kept), and the finished transfer is
+  removed from slskd.
+- After pass 1: Jellyfin scan, the Jellyfin playlist "Scout" is created or replaced, and one
+  notification "38/50 tracks in Jellyfin". The night pass adds missing tracks silently.
+- The Jellyfin library "Découvertes" is created by the user; Scout only checks that it exists.
+- slskd is a documented prerequisite (not in the compose). Its URL and API key are set in Scout's
+  setup wizard, with a Test button. `.env` keeps only folder paths.
+
+## slskd API (checked in slskd 8ae1a1a, 2026-12-12)
+
+Header `X-API-Key`. Base `/api/v0`.
+
+- `POST /searches` `{searchText, searchTimeout (ms), ...}` → search with `id`
+- `GET /searches/{id}` → `isComplete`; `GET /searches/{id}/responses` → `[{username, hasFreeUploadSlot,
+  queueLength, uploadSpeed, files: [{filename, size, extension, bitRate, bitDepth, length (s), isLocked}]}]`
+- `DELETE /searches/{id}`
+- `POST /transfers/downloads/{username}` `[{filename, size}]`
+- `GET /transfers/downloads/{username}` → directories → files with `id`, `state`, `bytesTransferred`
+- `DELETE /transfers/downloads/{username}/{id}?remove=true`
+
+## Tasks
+
+0. Standalone stdlib script: search the current playlist in slskd, report the hit rate. Run by the
+   user on the server. **Gate**: ≥ 80 % found → go on; below → discuss.
+1. slskd client (httpx): search, enqueue, transfer state, remove.
+2. File picker (pure function).
+3. `downloads` table and its states.
+4. Downloader job: candidates, monitoring, move, MusicBrainz tags (`mutagen`).
+5. Wiring: after publish, night pass, Jellyfin scan + "Scout" playlist, notification.
+6. Remove Explo traces from learning (`explo_fetch_day/time`, `last_explo_fetch`).
+7. Settings and wizard: slskd Test, Jellyfin library check, locales.
+8. Week page: ✔ / … / ✖ per track, Retry button.
+9. Compose (Scout only), minimal `.env`, README, CHANGELOG, screenshots.
+10. User: deploy, one real weekly cycle, tag v0.1.0.
+
+## Not verified here
+
+No Soulseek account on the dev VM: tasks 1-5 are tested against a fake slskd; the real test is on the
+user's server.
