@@ -5,7 +5,7 @@ import respx
 from scout.library import (
     JellyfinLibrary,
     LibraryUnavailable,
-    in_explo,
+    in_discoveries,
     track_matches,
 )
 from scout.models import LibTrack
@@ -127,16 +127,16 @@ def test_track_no_match():
     assert not track_matches(lib(artists=()), "Soundgarden", "Black Hole Sun", None)
 
 
-def test_in_explo():
-    assert in_explo(lib(path="/music/explo/a.flac"), "/music/explo/")
-    assert not in_explo(lib(path="/music/Artist/a.flac"), "/music/explo/")
+def test_in_discoveries():
+    assert in_discoveries(lib(path="/music/explo/a.flac"), "/music/explo/")
+    assert not in_discoveries(lib(path="/music/Artist/a.flac"), "/music/explo/")
 
 
-def test_in_explo_prefix_is_a_whole_folder():
-    assert in_explo(lib(path="/music/explo/a.flac"), "/music/explo")
-    assert not in_explo(lib(path="/music/explosions/a.flac"), "/music/explo")
-    assert not in_explo(lib(path="/music/explosions/a.flac"), "/music/explo/")
-    assert in_explo(lib(path="/music/explo/sub/a.flac"), "/music/explo//")
+def test_in_discoveries_prefix_is_a_whole_folder():
+    assert in_discoveries(lib(path="/music/explo/a.flac"), "/music/explo")
+    assert not in_discoveries(lib(path="/music/explosions/a.flac"), "/music/explo")
+    assert not in_discoveries(lib(path="/music/explosions/a.flac"), "/music/explo/")
+    assert in_discoveries(lib(path="/music/explo/sub/a.flac"), "/music/explo//")
 
 
 @respx.mock

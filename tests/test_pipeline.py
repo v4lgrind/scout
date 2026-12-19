@@ -60,7 +60,7 @@ def responder():
 
 
 class FakeLibrary:
-    explo_path = "/music/explo/"
+    discoveries_path = "/music/explo/"
 
     def __init__(self, tracks: list[LibTrack] | None = None, error: Exception | None = None):
         self._tracks = tracks or []

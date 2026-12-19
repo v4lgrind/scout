@@ -194,9 +194,9 @@ def test_playlist_link_in_header(conn):
     assert 'href="https://listenbrainz.org/playlist/abc-123"' in client.get("/settings").text
 
 
-def test_empty_state_explains_first_run_and_explo(conn):
+def test_empty_state_explains_first_run_and_downloads(conn):
     page = logged_in_client(conn).get("/").text
-    assert t("history.empty") in page and t("history.empty_explo") in page
+    assert t("history.empty") in page and t("history.empty_downloads") in page
     assert 'action="/run"' in page
 
 

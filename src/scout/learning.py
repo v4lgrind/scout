@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from .history import artist_listen_count, recording_listen_count
-from .library import in_explo, track_matches
+from .library import in_discoveries, track_matches
 from .models import LibTrack
 from .normalize import norm_name
 from .selection import Exclusions
@@ -20,12 +20,13 @@ _PENDING_PUBLISHED = "verdict = 'pending' AND published_at IS NOT NULL"
 
 
 def update_observations(
-    conn: sqlite3.Connection, library: list[LibTrack], explo_path: str, now_ts: int
+    conn: sqlite3.Connection, library: list[LibTrack], discoveries_path: str, now_ts: int
 ) -> None:
     rows = conn.execute(
         "SELECT id, artist_name, title, recording_mbid, seen_at, liked_at "
         f"FROM suggestions WHERE {_PENDING_PUBLISHED}"
     ).fetchall()
+    downloaded = {r[0] for r in conn.execute("SELECT suggestion_id FROM downloads WHERE status = 'done'")}
     for r in rows:
         matches = [
             t
@@ -33,7 +34,7 @@ def update_observations(
             if track_matches(t, r["artist_name"], r["title"], r["recording_mbid"])
         ]
         liked = any(t.favorite for t in matches)
-        seen = liked or any(in_explo(t, explo_path) for t in matches)
+        seen = liked or r["id"] in downloaded or any(in_discoveries(t, discoveries_path) for t in matches)
         if liked and r["liked_at"] is None:
             conn.execute("UPDATE suggestions SET liked_at = ? WHERE id = ?", (now_ts, r["id"]))
         if seen and r["seen_at"] is None:

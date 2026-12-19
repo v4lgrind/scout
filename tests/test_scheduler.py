@@ -120,7 +120,7 @@ def test_recreated_playlist_notifies(conn, monkeypatch):
     assert h.notes == [
         (
             "Discovery playlist recreated",
-            "Re-import it in Explo: https://listenbrainz.org/playlist/new1",
+            "The old one was deleted on ListenBrainz: https://listenbrainz.org/playlist/new1",
         )
     ]
 

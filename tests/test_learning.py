@@ -88,6 +88,16 @@ def test_explo_match_sets_seen_only(conn):
     assert row["liked_at"] is None and row["seen_at"] == NOW
 
 
+def test_downloaded_by_scout_sets_seen(conn):
+    sid = add_suggestion(conn, "new", "A", "T", NOW - DAY)
+    other = add_suggestion(conn, "new", "B", "U", NOW - DAY)
+    conn.executemany("INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (?, ?, 0)",
+                     [(sid, "done"), (other, "missing")])
+    update_observations(conn, [], "/discoveries", NOW)
+    seen = dict(conn.execute("SELECT id, seen_at FROM suggestions").fetchall())
+    assert seen == {sid: NOW, other: None}
+
+
 def test_three_artist_listens_is_success(conn):
     pub = NOW - 10 * DAY
     sid = add_suggestion(conn, "new", "A", "T", pub)

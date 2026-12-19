@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from fakes import FakeLB
 from scout.db import kv_get, kv_set
 from scout.models import Accepted, Recommendation, Track
-from scout.publish import last_explo_fetch, publish_playlist
+from scout.publish import publish_playlist
 from scout.settings import Settings
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -44,17 +44,6 @@ def rows(conn, run_id: int):
     ).fetchall()
 
 
-def test_last_explo_fetch():
-    before = datetime(2026, 11, 30, 3, 0, tzinfo=PARIS)
-    assert last_explo_fetch(before, "mon", "04:00", "Europe/Paris") == datetime(
-        2026, 11, 23, 4, 0, tzinfo=PARIS
-    )
-    after = datetime(2026, 11, 30, 5, 0, tzinfo=PARIS)
-    assert last_explo_fetch(after, "mon", "04:00", "Europe/Paris") == datetime(
-        2026, 11, 30, 4, 0, tzinfo=PARIS
-    )
-
-
 def test_first_publish_creates_playlist(conn):
     items = tracks("A")
     new_run(conn, 1, items)
@@ -71,37 +60,27 @@ def test_first_publish_creates_playlist(conn):
     assert {r["published_at"] for r in rows(conn, 1)} == {int(SUNDAY_21.timestamp())}
 
 
-def test_second_publish_before_fetch_supersedes(conn):
+def test_next_publish_voids_tracks_that_could_not_be_downloaded(conn):
     lb = FakeLB()
     first, second = tracks("A"), tracks("B")
     new_run(conn, 1, first)
     publish_playlist(conn, lb, settings(conn), first, 1, SUNDAY_21)
+    ids = [r[0] for r in conn.execute("SELECT id FROM suggestions WHERE run_id = 1 ORDER BY id")]
+    conn.executemany(
+        "INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (?, ?, 0)",
+        [(ids[0], "missing"), (ids[1], "done")],  # the third was never queued (slskd not set up)
+    )
     new_run(conn, 2, second)
 
     result = publish_playlist(conn, lb, settings(conn), second, 2, SUNDAY_22)
 
     assert lb.write_calls()[-1] == ("replace_playlist_tracks", "playlist-1", ["B-r0", "B-r1", "B-r2"])
-    assert result.playlist_mbid == "playlist-1"
-    assert result.recreated is False
-    voided = rows(conn, 1)
-    assert [(r["verdict"], r["verdict_signal"], r["verdict_at"]) for r in voided] == [
-        ("void", "superseded", int(SUNDAY_22.timestamp()))
-    ] * 3
+    assert result.playlist_mbid == "playlist-1" and result.recreated is False
+    assert [(r["verdict"], r["verdict_signal"]) for r in rows(conn, 1)] == [
+        ("void", "superseded"), ("pending", None), ("pending", None)]
     assert [(r["verdict"], r["published_at"]) for r in rows(conn, 2)] == [
         ("pending", int(SUNDAY_22.timestamp()))
     ] * 3
-
-
-def test_publish_after_fetch_keeps_previous_week(conn):
-    lb = FakeLB()
-    first, second = tracks("A"), tracks("B")
-    new_run(conn, 1, first)
-    publish_playlist(conn, lb, settings(conn), first, 1, SUNDAY_21)
-    new_run(conn, 2, second)
-
-    publish_playlist(conn, lb, settings(conn), second, 2, datetime(2026, 12, 6, 21, 0, tzinfo=PARIS))
-
-    assert {r["verdict"] for r in rows(conn, 1)} == {"pending"}
 
 
 def test_deleted_playlist_recreated(conn):
@@ -115,14 +94,3 @@ def test_deleted_playlist_recreated(conn):
     assert [c[0] for c in lb.write_calls()] == ["create_playlist"]
     assert result.recreated is True
     assert kv_get(conn, "playlist_mbid") == result.playlist_mbid == "playlist-1"
-
-
-def test_publish_with_bad_stored_explo_schedule_uses_defaults(conn):
-    conn.executemany(
-        "INSERT INTO settings (key, value) VALUES (?, ?)",
-        [("explo_fetch_day", "someday"), ("explo_fetch_time", "4h"), ("timezone", "Nowhere/City")],
-    )
-    items = tracks("A")
-    new_run(conn, 1, items)
-    result = publish_playlist(conn, FakeLB(), settings(conn), items, 1, SUNDAY_21)
-    assert result.playlist_mbid

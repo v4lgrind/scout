@@ -33,7 +33,7 @@ services:
       - JELLYFIN_URL=${JELLYFIN_URL}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
       - JELLYFIN_USER=${JELLYFIN_USER}
-      - JELLYFIN_EXPLO_PATH=${DISCOVERIES_PATH}/
+      - DISCOVERIES_PATH=${DISCOVERIES_PATH}/
       - WEBHOOK_URL=${WEBHOOK_URL}
       - NOTIFY_URLS=${NOTIFY_URLS}
       # Every other setting (schedule, playlist title, notifications, housekeeping...) can be set

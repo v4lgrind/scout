@@ -52,7 +52,7 @@ class SuggestionRow:
     liked: bool
     recording_mbid: str
     published_at: int | None
-    seen: bool  # observed in the library (Explo folder or favorites)
+    seen: bool  # observed in the library (discoveries folder, favorites or downloaded)
     verdict_due: str | None  # date of the verdict for a published, pending track
 
 

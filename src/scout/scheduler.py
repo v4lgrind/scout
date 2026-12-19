@@ -316,10 +316,10 @@ class Runner:
         if result is not None and result.status == "success":
             url = f"{PLAYLIST_URL}{result.playlist_mbid}"
             downloading = self.start_download(result.run_id, notify_url=url)
-            if result.recreated:
+            if result.recreated and not downloading:  # the download notification has the new link
                 self._notify(settings, notify.Notification(
                     "playlist_recreated", "Discovery playlist recreated",
-                    f"Re-import it in Explo: {url}", url, result.tracks, iso_week,
+                    f"The old one was deleted on ListenBrainz: {url}", url, result.tracks, iso_week,
                 ))
             elif settings.get("notify_on_success") and not downloading:  # the download notifies
                 self._notify(settings, notify.Notification(

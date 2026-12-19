@@ -268,7 +268,7 @@ SETTINGS_TABS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "general": (
         ("listenbrainz", ("listenbrainz_user", "listenbrainz_token")),
         ("playlist", ("playlist_title", "playlist_description", "new_tracks", "known_tracks")),
-        ("schedule", ("schedule_day", "schedule_time", "timezone", "explo_fetch_day", "explo_fetch_time")),
+        ("schedule", ("schedule_day", "schedule_time", "timezone")),
         ("auth", ("auth_disabled", "auth_username")),
         ("interface", ("ui_language",)),
     ),
@@ -277,7 +277,7 @@ SETTINGS_TABS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("llm_advanced", ("llm_temperature", "llm_stream", "llm_extra_body")),
     ),
     "library": (
-        ("jellyfin", ("jellyfin_url", "jellyfin_api_key", "jellyfin_user", "jellyfin_explo_path")),
+        ("jellyfin", ("jellyfin_url", "jellyfin_api_key", "jellyfin_user", "discoveries_path")),
         ("slskd", ("slskd_url", "slskd_api_key", "slskd_downloads_path")),
         ("housekeeping", ("housekeeping_mode", "housekeeping_days", "keep_destination", "housekeeping_time")),
     ),
