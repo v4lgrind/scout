@@ -50,6 +50,11 @@ Learned from the real slskd (task 0, 2026-12-19):
   at all. They stay ✖ until YouTube exists.
 - The API key may be restricted to a CIDR range (the user's is the homelab Docker network): Scout must
   run inside it, or the range must include Scout's address.
+- `POST /transfers/downloads/{username}` answers `{enqueued, failed}` (a 201 can still list failures),
+  is marked obsolete in favour of batches, and also answers 429 when busy. Usernames go in the path
+  percent-encoded. The key must be read-write (the default role is read-only): the Test button checks it.
+- Where slskd puts a finished file depends on its own destination settings and is not in the API:
+  find it in slskd's download folder by file name and size.
 - Result on the 47-track test playlist: 45/47 found (95 %), 43 FLAC. Gate passed.
 
 ## Tasks
