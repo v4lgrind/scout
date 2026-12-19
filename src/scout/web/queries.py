@@ -54,6 +54,8 @@ class SuggestionRow:
     published_at: int | None
     seen: bool  # observed in the library (discoveries folder, favorites or downloaded)
     verdict_due: str | None  # date of the verdict for a published, pending track
+    download_status: str | None = None  # pending|downloading|done|missing, None if never queued
+    download_error: str | None = None
 
 
 def zone(tz: str) -> tzinfo:
@@ -141,7 +143,11 @@ def run_week(conn: sqlite3.Connection, run_id: int, tz: str) -> str | None:
 
 
 def week_detail(conn: sqlite3.Connection, run_id: int, tz: str = "UTC") -> list[SuggestionRow]:
-    rows = conn.execute("SELECT * FROM suggestions WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
+    rows = conn.execute(
+        "SELECT s.*, d.status AS download_status, d.error AS download_error FROM suggestions s "
+        "LEFT JOIN downloads d ON d.suggestion_id = s.id WHERE s.run_id = ? ORDER BY s.id",
+        (run_id,),
+    ).fetchall()
     return [
         SuggestionRow(
             artist_name=r["artist_name"],
@@ -160,6 +166,8 @@ def week_detail(conn: sqlite3.Connection, run_id: int, tz: str = "UTC") -> list[
             verdict_due=(
                 format_time(r["published_at"] + VERDICT_WINDOW, tz)[:10] if r["published_at"] else None
             ),
+            download_status=r["download_status"],
+            download_error=r["download_error"],
         )
         for r in rows
     ]
