@@ -87,11 +87,20 @@ def retry_missing(conn: sqlite3.Connection, run_id: int, pass_no: int, now_ts: i
     return cur.rowcount
 
 
+def unfinished_passes(conn: sqlite3.Connection) -> list[tuple[int, int]]:
+    """(run, pass) of the tracks still queued or downloading, oldest run first."""
+    rows = conn.execute(
+        "SELECT s.run_id, max(d.pass_no) FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id "
+        "WHERE d.status IN ('pending', 'downloading') GROUP BY s.run_id ORDER BY s.run_id"
+    )
+    return [(r[0], r[1]) for r in rows]
+
+
 def runs_with_missing(conn: sqlite3.Connection, pass_no: int) -> list[int]:
     """Runs whose last pass was ``pass_no`` and left tracks missing."""
     rows = conn.execute(
         "SELECT DISTINCT s.run_id FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id "
-        "WHERE d.status = 'missing' AND d.pass_no = ? ORDER BY s.run_id",
+        "WHERE d.status = 'missing' AND d.pass_no = ? AND s.verdict = 'pending' ORDER BY s.run_id",
         (pass_no,),
     )
     return [r[0] for r in rows]

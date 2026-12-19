@@ -200,3 +200,10 @@ def test_no_timeouts_when_disallowed_but_successes_kept(conn):
     assert verdict(conn, unseen) == ("pending", None)
     assert verdict(conn, liked) == ("success", "favorite")
     assert verdict(conn, relisten) == ("success", "relisten")
+
+
+def test_track_scout_could_not_download_gets_no_verdict_even_without_jellyfin(conn):
+    sid = add_suggestion(conn, "new", "A", "T", NOW - VERDICT_WINDOW - DAY)
+    conn.execute("INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (?, 'missing', 0)", (sid,))
+    evaluate_verdicts(conn, NOW, library_configured=False)
+    assert verdict(conn, sid) == ("void", "never_downloaded")
