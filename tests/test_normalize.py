@@ -85,3 +85,23 @@ def test_is_variant_spots_remixes_and_live_versions_but_not_the_original():
     for title in ("Grey (Original Mix)", "21st Century (Digital Boy)", "Remix Your Life", "Live Forever",
                   "Song (Radio Edit)", "Song - 2011 Remaster"):
         assert not is_variant(title), title
+
+
+def test_words_fold_letters_and_symbols():
+    from scout.normalize import fold_text, words
+    assert words("Røyksopp & Ke$ha") == {"royksopp", "and", "kesha"}
+    assert fold_text("A$AP Rocky - Praise (feat. X)") == "asap rocky praise feat x"
+
+
+def test_is_variant_can_ignore_the_title_itself():
+    from scout.normalize import is_variant
+    assert is_variant("01 - Live Forever")
+    assert not is_variant("01 - Live Forever", title_words={"live", "forever"})
+    assert is_variant("Live Forever (Live)", title_words={"live", "forever"})
+
+
+def test_version_tails_and_underscores():
+    from scout.normalize import is_variant, version_tails
+    assert version_tails("Intro (Fred Falke remix)") == [{"fred", "falke", "remix"}]
+    assert version_tails("Song (Remastered) - Live") == [{"live"}]
+    assert is_variant("intro_(fred_falke_remix)")
