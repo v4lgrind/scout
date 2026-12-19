@@ -23,7 +23,7 @@ from ..listenbrainz import ListenBrainzClient
 from ..llm import LLMClient, LLMError
 from ..reset import reset_recommendations
 from ..scheduler import reschedule
-from ..settings import FIELD_BY_KEY, FIELDS, Settings, keeps_llm_key, save_settings
+from ..settings import FIELD_BY_KEY, FIELDS, Settings, keeps_key, keeps_llm_key, save_settings
 from . import load_settings, render
 from .auth import (
     MIN_PASSWORD_LENGTH,
@@ -241,9 +241,14 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
     llm_key = value("llm_api_key") if keeps_llm_key(settings, updates) else ""
     if llm_url and _models(state.http_factory, llm_url, llm_key) is None:
         errors["llm_base_url"] = t("setup.error.llm")
-    slskd_url, slskd_key = value("slskd_url"), value("slskd_api_key")
-    if slskd_url and slskd_key and (problem := _slskd_problem(state.http_factory, slskd_url, slskd_key)):
-        errors["slskd_api_key"] = problem
+    # Checked only when edited here: an env-locked or unchanged slskd must not block the wizard.
+    slskd_edited = any(k in updates and updates[k].strip() for k in ("slskd_url", "slskd_api_key"))
+    slskd_key = value("slskd_api_key") if keeps_key(settings, updates, "slskd_url") else ""
+    if slskd_edited and value("slskd_url"):
+        if not slskd_key:
+            errors["slskd_api_key"] = t("setup.error.required")
+        elif problem := _slskd_problem(state.http_factory, value("slskd_url"), slskd_key):
+            errors["slskd_api_key"] = problem
 
     if not errors:
         rejected = save_settings(state.conn, settings, updates)
@@ -454,7 +459,7 @@ def notifications_test(request: Request, form: CsrfForm) -> Response:
 def downloads_test(request: Request, form: CsrfForm) -> Response:
     """Check slskd, both folders and the Jellyfin library with the saved settings."""
     checks = check_downloads(load_settings(request), request.app.state.http_factory)
-    request.session["flash"] = " · ".join(f"{label}: {detail}" for label, _ok, detail in checks)
+    request.session["flash"] = " · ".join(f"{'✔' if ok else '✖'} {label}: {detail}" for label, ok, detail in checks)
     return _redirect("/settings/library")
 
 
