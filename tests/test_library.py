@@ -184,7 +184,7 @@ def test_replace_playlist_deletes_the_old_one_and_creates_it_again():
     assert deleted.called
     import json
     assert json.loads(created.calls[0].request.content) == {
-        "Name": "Scout", "Ids": ["a", "b"], "UserId": "u1", "MediaType": "Audio"}
+        "Name": "Scout", "Ids": ["a", "b"], "UserId": "u1", "MediaType": "Audio", "IsPublic": False}
 
 
 @respx.mock
