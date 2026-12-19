@@ -34,6 +34,12 @@ class PopularRecording:
 
 
 @dataclass(frozen=True)
+class RecordingInfo:
+    length_s: int | None
+    album: str | None
+
+
+@dataclass(frozen=True)
 class LookupMatch:
     artist_mbids: tuple[str, ...]
     artist_credit_name: str
@@ -205,6 +211,19 @@ class ListenBrainzClient:
                     "ListenBrainz lookup returned %d entries for %d items", len(entries), len(chunk)
                 )
             out += [_parse_match(entries[i]) if i < len(entries) else None for i in range(len(chunk))]
+        return out
+
+    def recording_info(self, recording_mbids: list[str]) -> dict[str, RecordingInfo]:
+        """Length and album of each recording, in batches; recordings ListenBrainz lacks are left out."""
+        out: dict[str, RecordingInfo] = {}
+        for start in range(0, len(recording_mbids), MAX_LOOKUPS_PER_POST):
+            chunk = recording_mbids[start : start + MAX_LOOKUPS_PER_POST]
+            params = {"recording_mbids": ",".join(chunk), "inc": "release"}
+            data = self._json("GET", "/1/metadata/recording/", params=params) or {}
+            for mbid, meta in data.items():
+                length_ms = (meta.get("recording") or {}).get("length")
+                album = (meta.get("release") or {}).get("name")
+                out[mbid] = RecordingInfo(round(length_ms / 1000) if length_ms else None, album or None)
         return out
 
     def validate_token(self) -> str | None:
