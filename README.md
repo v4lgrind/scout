@@ -58,7 +58,7 @@ A warm, plain interface in English or French, light or dark following your syste
 - A music server (Jellyfin, Navidrome, Plex…) that sends what you play to ListenBrainz: Scout learns your taste from that history. With Jellyfin, install the ListenBrainz plugin (Dashboard → Plugins → Catalog) and enter your ListenBrainz token in it.
 - A ListenBrainz account and [user token](https://listenbrainz.org/settings/).
 - An OpenAI-compatible LLM API, cloud or local (see [Choosing a model](#choosing-a-model)).
-- [slskd](https://github.com/slskd/slskd), already running and logged in to Soulseek, with an API key that has the **read-write** role (Scout searches and downloads with it). If the key is limited to some networks (CIDR), include the one Scout connects from. Soulseek expects you to share some music.
+- [slskd](https://github.com/slskd/slskd) 0.26 or newer, already running and logged in to Soulseek, with an API key that has the **read-write** role (Scout searches and downloads with it). If the key is limited to some networks (CIDR), include the one Scout connects from. Soulseek expects you to share some music.
 - Jellyfin, with a music library on the discoveries folder (see [Recommended layout](#recommended-layout)). Without Jellyfin, the tracks are still downloaded but there is no Jellyfin playlist, no favorites signal and no housekeeping.
 - Optional: a webhook or another service for notifications.
 

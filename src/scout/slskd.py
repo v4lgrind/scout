@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import uuid
@@ -19,6 +20,18 @@ STOP_WAIT_S = 15
 POLL_S = 3
 BUSY_RETRIES = 5
 _FAILED_STATES = ("Errored", "Rejected", "Cancelled", "TimedOut", "Aborted")
+
+
+MIN_VERSION = (0, 26)  # batches with a destination folder
+
+
+def _version(text: str) -> tuple[int, ...]:
+    """(0, 26, 2) from "0.26.2.0" or "0.26.2.65534-abc"; () when unreadable."""
+    return tuple(int(n) for n in re.findall(r"\d+", text.split(" ")[0])[:3])
+
+
+class SlskdTooOld(Exception):
+    pass
 
 
 class SlskdError(Exception):
@@ -125,8 +138,12 @@ class SlskdClient:
             raise SlskdError(f"slskd sent invalid JSON to {method} {path}", transient=False) from exc
 
     def check(self) -> None:
-        """Raise SlskdError if slskd is unreachable, refuses the API key, or the key is read-only."""
+        """Raise SlskdError if slskd is unreachable, refuses the API key, the key is read-only,
+        or slskd is older than 0.26 (downloads into a chosen folder)."""
         self._request("GET", "/searches")
+        version = str(((self._json("GET", "/application") or {}).get("version") or {}).get("current") or "")
+        if _version(version) < MIN_VERSION:
+            raise SlskdTooOld(f"slskd {version or '?'} is too old: Scout needs slskd 0.26 or newer")
         # Stopping an unknown search needs a read-write key and changes nothing: 404 means allowed.
         try:
             self._request("PUT", f"/searches/{uuid.uuid4()}")
@@ -175,23 +192,29 @@ class SlskdClient:
                 return True
         return False
 
-    def enqueue(self, username: str, filename: str, size: int) -> str:
-        """Ask slskd to download one file from ``username``; returns the transfer id.
-
-        shortcut: this endpoint is marked obsolete in slskd (use batches), move when it is removed."""
-        path = f"/transfers/downloads/{_user(username)}"
+    def enqueue(self, username: str, filename: str, size: int, destination: str) -> str:
+        """Ask slskd to download one file from ``username`` into ``destination`` (a folder relative
+        to slskd's downloads folder, so Scout knows where it lands); returns the transfer id."""
+        body = {
+            "id": str(uuid.uuid4()),
+            "username": username,
+            "files": [{"filename": filename, "size": size}],
+            "options": {"destination": destination},
+        }
         for attempt in range(1, BUSY_RETRIES + 1):
             try:
-                data = self._json("POST", path, json=[{"filename": filename, "size": size}]) or {}
+                data = self._json("POST", "/transfers/downloads/batches", json=body) or {}
                 break
             except SlskdError as exc:
+                if exc.status == 404:  # slskd answers 404 when the user is offline
+                    raise SlskdError(f"{username} is offline", 404, transient=False) from exc
                 if exc.status != 429 or attempt == BUSY_RETRIES:
                     raise
                 self._sleep(attempt)
-        enqueued = data.get("enqueued") or []
-        if data.get("failed") or not enqueued or not enqueued[0].get("id"):
+        transfers = (data.get("batch") or {}).get("transfers") or []
+        if data.get("failures") or not transfers or not transfers[0].get("id"):
             raise SlskdError("slskd did not enqueue the download", transient=False)
-        return str(enqueued[0]["id"])
+        return str(transfers[0]["id"])
 
     def transfer(self, username: str, transfer_id: str) -> Transfer | None:
         """A download's state, or None if slskd no longer knows it."""

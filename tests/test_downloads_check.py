@@ -6,8 +6,10 @@ from scout.settings import Settings, save_settings
 from web_helpers import client_for, configure, csrf
 
 
-def slskd_and_jellyfin(put_status=404, folders=(), get_status=200):
+def slskd_and_jellyfin(put_status=404, folders=(), get_status=200, version="0.26.2.0"):
     def handler(request):
+        if request.url.path == "/api/v0/application":
+            return httpx.Response(200, json={"version": {"current": version}})
         if request.url.path == "/api/v0/searches":
             return httpx.Response(get_status, json=[])
         if request.url.path.startswith("/api/v0/searches/"):
@@ -75,6 +77,8 @@ def test_wizard_refuses_a_read_only_slskd_key(conn):
     def handler(request):
         if request.url.path == "/1/validate-token":
             return httpx.Response(200, json={"valid": True, "user_name": "alice"})
+        if request.url.path == "/api/v0/application":
+            return httpx.Response(200, json={"version": {"current": "0.26.2.0"}})
         if request.url.path == "/api/v0/searches":
             return httpx.Response(200, json=[])
         if request.url.path.startswith("/api/v0/searches/"):
@@ -94,6 +98,8 @@ def wizard_handler(searches_status=200, put_status=404, seen=None):
             seen.append((request.url.host, request.headers.get("X-API-Key")))
         if request.url.path == "/1/validate-token":
             return httpx.Response(200, json={"valid": True, "user_name": "alice"})
+        if request.url.path == "/api/v0/application":
+            return httpx.Response(200, json={"version": {"current": "0.26.2.0"}})
         if request.url.path == "/api/v0/searches":
             return httpx.Response(searches_status, json=[])
         if request.url.path.startswith("/api/v0/searches/"):
@@ -166,3 +172,8 @@ def test_downloads_test_needs_the_csrf_token(conn):
 def test_a_library_on_a_parent_folder_holds_the_discoveries(conn, tmp_path):
     checks = results(conn, tmp_path, folders=(str(tmp_path),))
     assert checks[3][1] is True
+
+
+def test_an_old_slskd_is_reported(conn, tmp_path):
+    _label, ok, detail = results(conn, tmp_path, version="0.25.1.0")[0]
+    assert ok is False and detail == t("downloads.check.too_old")
