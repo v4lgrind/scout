@@ -1,0 +1,69 @@
+"""The "Test downloads" button: is everything Scout needs to download and file tracks in place?"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+
+from scout.i18n import t
+from scout.library import JellyfinLibrary, LibraryUnavailable
+from scout.settings import Settings
+from scout.slskd import SlskdClient, SlskdError
+
+Check = tuple[str, bool, str]  # label, passed, detail
+
+
+def slskd_check(http: httpx.Client, url: str, api_key: str) -> Check:
+    """slskd answers and the key may search and download (read-write role)."""
+    label = t("downloads.check.slskd")
+    try:
+        SlskdClient(http, url, api_key).check()
+    except SlskdError as exc:
+        if exc.status == 403:
+            return label, False, t("downloads.check.read_only")
+        if exc.status == 401:
+            return label, False, t("downloads.check.bad_key")
+        return label, False, t("downloads.check.unreachable", error=str(exc))
+    return label, True, t("downloads.check.ok")
+
+
+def _folder(label: str, path: str) -> Check:
+    folder = Path(path)
+    if not folder.is_dir():
+        return label, False, t("downloads.check.not_mounted", path=path)
+    if not os.access(folder, os.W_OK):
+        return label, False, t("downloads.check.read_only_folder", path=path)
+    return label, True, t("downloads.check.ok")
+
+
+def _jellyfin_library(settings: Settings, http: httpx.Client) -> Check:
+    """A Jellyfin library has the discoveries folder as one of its locations (same path in both)."""
+    label = t("downloads.check.jellyfin")
+    if not settings.library_configured():
+        return label, False, t("downloads.check.jellyfin_missing")
+    wanted = str(settings.get("discoveries_path")).rstrip("/")
+    library = JellyfinLibrary(http, str(settings.get("jellyfin_url")), str(settings.get("jellyfin_api_key")),
+                              str(settings.get("jellyfin_user")), wanted)
+    try:
+        locations = [loc.rstrip("/") for folder in library.virtual_folders() for loc in folder.get("Locations", [])]
+    except LibraryUnavailable as exc:
+        return label, False, t("downloads.check.unreachable", error=str(exc))
+    if wanted not in locations:
+        return label, False, t("downloads.check.no_library", path=str(settings.get("discoveries_path")))
+    return label, True, t("downloads.check.ok")
+
+
+def check_downloads(settings: Settings, http_factory: Callable[[], httpx.Client]) -> list[Check]:
+    if not settings.slskd_configured():
+        return [(t("downloads.check.slskd"), False, t("downloads.check.slskd_missing"))]
+    with http_factory() as http:
+        return [
+            slskd_check(http, str(settings.get("slskd_url")), str(settings.get("slskd_api_key"))),
+            # Scout moves files out of slskd's folder, so it needs write access there too.
+            _folder(t("downloads.check.slskd_folder"), str(settings.get("slskd_downloads_path"))),
+            _folder(t("downloads.check.discoveries"), str(settings.get("discoveries_path"))),
+            _jellyfin_library(settings, http),
+        ]

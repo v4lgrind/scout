@@ -16,6 +16,7 @@ from starlette.datastructures import FormData
 from starlette.responses import Response
 
 from .. import notify
+from ..downloads_check import check_downloads, slskd_check
 from ..housekeeping import load_report
 from ..i18n import t
 from ..listenbrainz import ListenBrainzClient
@@ -42,6 +43,7 @@ SETUP_SECTIONS: dict[str, tuple[str, ...]] = {
     "listenbrainz": ("listenbrainz_user", "listenbrainz_token"),
     "llm": ("llm_base_url", "llm_api_key", "llm_model"),
     "jellyfin": ("jellyfin_url", "jellyfin_api_key", "jellyfin_user"),
+    "slskd": ("slskd_url", "slskd_api_key"),
     "notifications": ("webhook_url", "notify_urls"),
 }
 # Secret URLs shown as scheme and host only, so you can see what is saved.
@@ -132,6 +134,13 @@ def _token_user(http_factory: HttpFactory, token: str) -> str | None:
         except Exception:  # any failure means the token could not be confirmed
             logger.warning("ListenBrainz token validation failed", exc_info=True)
             return None
+
+
+def _slskd_problem(http_factory: HttpFactory, url: str, api_key: str) -> str | None:
+    """Why slskd cannot be used with this key, or None when it can."""
+    with http_factory() as http:
+        _label, ok, detail = slskd_check(http, url, api_key)
+    return None if ok else detail
 
 
 def _models(http_factory: HttpFactory, base_url: str, api_key: str) -> list[str] | None:
@@ -232,6 +241,9 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
     llm_key = value("llm_api_key") if keeps_llm_key(settings, updates) else ""
     if llm_url and _models(state.http_factory, llm_url, llm_key) is None:
         errors["llm_base_url"] = t("setup.error.llm")
+    slskd_url, slskd_key = value("slskd_url"), value("slskd_api_key")
+    if slskd_url and slskd_key and (problem := _slskd_problem(state.http_factory, slskd_url, slskd_key)):
+        errors["slskd_api_key"] = problem
 
     if not errors:
         rejected = save_settings(state.conn, settings, updates)
@@ -436,6 +448,14 @@ def notifications_test(request: Request, form: CsrfForm) -> Response:
         messages.append(t("notify.test_failed", to=", ".join(failed)))
     request.session["flash"] = " ".join(messages) or t("notify.test_none")
     return _redirect("/settings/notifications")
+
+
+@router.post("/downloads/test")
+def downloads_test(request: Request, form: CsrfForm) -> Response:
+    """Check slskd, both folders and the Jellyfin library with the saved settings."""
+    checks = check_downloads(load_settings(request), request.app.state.http_factory)
+    request.session["flash"] = " · ".join(f"{label}: {detail}" for label, _ok, detail in checks)
+    return _redirect("/settings/library")
 
 
 # Last: "/settings/reset" above must not be taken for a tab.

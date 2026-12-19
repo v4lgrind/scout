@@ -30,7 +30,7 @@
   {% for group, fields in sections %}
   <fieldset>
     <legend>{{ t("group." ~ group) }}</legend>
-    {% if group in ("jellyfin", "notifications") %}<p class="hint optional">{{ t("setup.optional") }}</p>{% endif %}
+    {% if group in ("jellyfin", "slskd", "notifications") %}<p class="hint optional">{{ t("setup.optional") }}</p>{% endif %}
     {% for f in fields %}
     {% if f.key == "llm_model" %}
     {{ field(f, datalist=None if f.locked else "llm-models") }}

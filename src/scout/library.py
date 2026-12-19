@@ -82,6 +82,10 @@ class JellyfinLibrary:
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             raise LibraryUnavailable(f"Jellyfin playlist update failed: {exc}") from exc
 
+    def virtual_folders(self) -> list[dict[str, Any]]:
+        """Jellyfin's libraries, each with its folder ``Locations``."""
+        return list(self._get("/Library/VirtualFolders") or [])
+
     def refresh(self) -> None:
         """Ask Jellyfin to scan its libraries (it returns at once and scans in the background)."""
         self._post("/Library/Refresh")

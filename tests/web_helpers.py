@@ -12,8 +12,8 @@ from scout.web.app import create_app
 PASSWORD = "secret-pw"
 
 
-def client_for(conn, environ=None, scheduler=None, runner=None):
-    app = create_app(conn, runner, environ or {}, scheduler=scheduler)
+def client_for(conn, environ=None, scheduler=None, runner=None, **app_kw):
+    app = create_app(conn, runner, environ or {}, scheduler=scheduler, **app_kw)
     return TestClient(app, follow_redirects=False)
 
 
