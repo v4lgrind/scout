@@ -75,10 +75,28 @@ def run_now(request: Request, form: CsrfForm) -> Response:
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 
+def _can_retry(request: Request, settings: Settings, tracks: list[queries.SuggestionRow]) -> bool:
+    """Missing tracks still waiting for a verdict, and no download pass running."""
+    runner = request.app.state.runner
+    return (
+        settings.slskd_configured()
+        and runner is not None
+        and not runner.downloads_running()
+        and not any(tr.download_status in ("pending", "downloading") for tr in tracks)
+        and any(tr.download_status == "missing" and tr.verdict == "pending" for tr in tracks)
+    )
+
+
 @router.post("/runs/{run_id}/retry-downloads")
 def retry_downloads(request: Request, run_id: int, form: CsrfForm) -> Response:
-    count = request.app.state.runner.retry_downloads(run_id)
-    request.session["flash"] = t("download.retry_started", count=count) if count else t("download.retry_none")
+    runner = request.app.state.runner
+    count = runner.retry_downloads(run_id) if runner is not None else None
+    if count is None:
+        request.session["flash"] = t("download.retry_busy")
+    elif count:
+        request.session["flash"] = t("download.retry_started_one" if count == 1 else "download.retry_started", count=count)
+    else:
+        request.session["flash"] = t("download.retry_none")
     return RedirectResponse(f"/runs/{run_id}/tracks", status_code=303)
 
 
@@ -104,7 +122,7 @@ def week(request: Request, run_id: int) -> Response:
         sections=[(c, [tr for tr in tracks if tr.category == c]) for c in ("new", "known")],
         tracks=tracks,
         library=settings.library_configured(),
-        can_retry=settings.slskd_configured() and any(tr.download_status == "missing" for tr in tracks),
+        can_retry=_can_retry(request, settings, tracks),
         rejections=queries.rejection_counts(conn, run_id),
         valid_rate=stats.get("valid_rate"),
     )

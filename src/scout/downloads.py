@@ -80,7 +80,7 @@ def retry_missing(conn: sqlite3.Connection, run_id: int, pass_no: int, now_ts: i
         "UPDATE downloads SET status = 'pending', pass_no = ?, attempts = 0, username = NULL, filename = NULL, "
         "size = NULL, transfer_id = NULL, started_at = NULL, progress_at = NULL, bytes = NULL, error = NULL, "
         "updated_at = ? WHERE status = 'missing' "
-        "AND suggestion_id IN (SELECT id FROM suggestions WHERE run_id = ?)",
+        "AND suggestion_id IN (SELECT id FROM suggestions WHERE run_id = ? AND verdict = 'pending')",
         (pass_no, now_ts, run_id),
     )
     conn.commit()
