@@ -59,16 +59,18 @@ def unfinished(conn: sqlite3.Connection) -> list[Download]:
     return [Download(**dict(r)) for r in rows]
 
 
-def update(conn: sqlite3.Connection, suggestion_id: int, now_ts: int, **fields: object) -> None:
+def update(conn: sqlite3.Connection, suggestion_id: int, now_ts: int, **fields: object) -> bool:
+    """Change a track's download state; False if the row is gone (the user started over)."""
     unknown = set(fields) - _COLUMNS
-    if unknown:
-        raise ValueError(f"unknown download fields: {sorted(unknown)}")
+    if unknown or not fields:
+        raise ValueError(f"unknown or missing download fields: {sorted(unknown)}")
     assignments = ", ".join(f"{name} = ?" for name in fields)
-    conn.execute(
+    cur = conn.execute(
         f"UPDATE downloads SET {assignments}, updated_at = ? WHERE suggestion_id = ?",
         (*fields.values(), now_ts, suggestion_id),
     )
     conn.commit()
+    return cur.rowcount == 1
 
 
 def retry_missing(conn: sqlite3.Connection, run_id: int, pass_no: int, now_ts: int) -> int:
