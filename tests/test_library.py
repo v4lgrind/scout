@@ -190,7 +190,9 @@ def test_replace_playlist_deletes_the_old_one_and_creates_it_again():
 @respx.mock
 def test_replace_playlist_fails_cleanly():
     respx.get(f"{URL}/Users").respond(200, json=[{"Id": "u1", "Name": "Alice"}])
-    respx.get(f"{URL}/Users/u1/Items").respond(200, json={"Items": []})
+    respx.get(f"{URL}/Users/u1/Items").respond(200, json={"Items": [{"Id": "old", "Name": "Scout"}]})
+    deleted = respx.delete(f"{URL}/Items/old").respond(204)
     respx.post(f"{URL}/Playlists").respond(500)
     with pytest.raises(LibraryUnavailable):
         make().replace_playlist("Scout", ["a"])
+    assert not deleted.called  # last week's playlist is kept

@@ -176,6 +176,11 @@ class Runner:
         settings = self._settings_loader()
         if settings.get("housekeeping_mode") == "off":
             return None
+        # Waits for a download pass: pruning could remove a folder a file is being copied into.
+        with self.download_lock:
+            return self._housekeeping(settings)
+
+    def _housekeeping(self, settings: Settings) -> housekeeping.Report | None:
         if not self.lock.acquire(blocking=False):
             logger.warning("Housekeeping skipped: a run is in progress")
             return None
@@ -211,101 +216,123 @@ class Runner:
         ``notify_url``: the playlist to point to in the notification, None for no notification."""
         if not self._settings_loader().slskd_configured():
             return False
-        self._spawn(lambda: self._download_pass(run_id, 1, notify_url, prepare=True))
-        return True
-
-    def resume_downloads(self) -> bool:
-        """After a restart, finish the pass that was interrupted."""
-        deps = self._deps_factory()
-        try:
-            interrupted = download_job.resumable(deps)
-        finally:
-            self._close(deps)
-        if interrupted is None or not self._settings_loader().slskd_configured():
-            return False
-        run_id, pass_no = interrupted
-        self._spawn(lambda: self._download_pass(run_id, pass_no, None, prepare=False))
-        return True
-
-    def _download_pass(self, run_id: int, pass_no: int, notify_url: str | None, prepare: bool) -> None:
-        if not self.download_lock.acquire(blocking=False):
-            # shortcut: a run published while the last one still downloads waits for the night pass.
-            logger.warning("Download of run %s skipped: another download pass is running", run_id)
-            return
         try:
             deps = self._deps_factory()
             try:
-                if prepare:
-                    downloads.queue(deps.conn, run_id, int(self.now().timestamp()))
-                result = self._download(deps, run_id, pass_no)
+                # Queued now: a pass already running is waited for, the tracks are never lost.
+                downloads.queue(deps.conn, run_id, int(self.now().timestamp()))
             finally:
                 self._close(deps)
         except Exception:
-            logger.exception("Download pass %s of run %s crashed", pass_no, run_id)
-            return
-        finally:
-            self.download_lock.release()
+            logger.exception("Could not queue the downloads of run %s", run_id)
+            return False
+        year, week, _ = self.now().isocalendar()
+        iso_week = f"{year}-W{week:02d}"
+        self._spawn(lambda: self._download_pass(run_id, 1, notify_url, iso_week))
+        return True
+
+    def resume_downloads(self) -> bool:
+        """After a restart, finish the pass that was interrupted. Never raises."""
+        try:
+            if not self._settings_loader().slskd_configured():
+                return False
+            deps = self._deps_factory()
+            try:
+                interrupted = download_job.resumable(deps)
+            finally:
+                self._close(deps)
+        except Exception:
+            logger.exception("Could not check for an interrupted download pass")
+            return False
+        if interrupted is None:
+            return False
+        run_id, pass_no = interrupted
+        self._spawn(lambda: self._download_pass(run_id, pass_no))
+        return True
+
+    def _download_pass(
+        self, run_id: int, pass_no: int, notify_url: str | None = None, iso_week: str | None = None
+    ) -> None:
+        with self.download_lock:  # one pass at a time: wait for the one running
+            try:
+                deps = self._deps_factory()
+                try:
+                    result = self._run_pass(deps, run_id, pass_no)
+                finally:
+                    self._close(deps)
+            except Exception:
+                logger.exception("Download pass %s of run %s failed", pass_no, run_id)
+                return
         logger.info("Download pass %s of run %s: %s", pass_no, run_id, result)
         if notify_url is not None:
-            self._notify_downloads(result, notify_url)
+            self._notify_downloads(result, notify_url, iso_week)
 
-    def _notify_downloads(self, result: download_job.JobResult, url: str) -> None:
+    def _run_pass(self, deps: Deps, run_id: int, pass_no: int) -> download_job.JobResult:
+        """One pass; if it crashes, its tracks become missing so the night pass retries them."""
+        try:
+            # The Jellyfin playlist only shows the latest run.
+            return self._download(deps, run_id, pass_no, update_playlist=run_id == downloads.latest_run(deps.conn))
+        except Exception as exc:
+            downloads.give_up(deps.conn, run_id, f"download pass failed: {exc}", int(self.now().timestamp()))
+            raise
+
+    def _notify_downloads(self, result: download_job.JobResult, url: str, iso_week: str | None) -> None:
         settings = self._settings_loader()
         if not settings.get("notify_on_success"):
             return
-        year, week, _ = self.now().isocalendar()
         if result.in_jellyfin is None:
             message = f"{result.done}/{result.total} tracks downloaded: {url}"
         else:
             message = f"{result.in_jellyfin}/{result.total} tracks in Jellyfin: {url}"
         self._notify(settings, notify.Notification(
-            "downloads_done", "Discovery playlist ready", message, url, result.done, f"{year}-W{week:02d}",
+            "downloads_done", "Discovery playlist ready", message, url, result.done, iso_week,
         ))
 
     def night_downloads(self) -> None:
         """Second pass: retry the tracks the first pass missed, silently. Never raises."""
         if not self._settings_loader().slskd_configured():
             return
-        if not self.download_lock.acquire(blocking=False):
-            logger.warning("Night download pass skipped: a download pass is running")
-            return
-        try:
-            deps = self._deps_factory()
+        with self.download_lock:
             try:
-                runs = downloads.runs_with_missing(deps.conn, pass_no=1)
-                latest = deps.conn.execute("SELECT max(run_id) FROM suggestions").fetchone()[0]
-                for run_id in runs:
-                    downloads.retry_missing(deps.conn, run_id, 2, int(self.now().timestamp()))
-                    # The Jellyfin playlist only shows the latest run.
-                    self._download(deps, run_id, 2, update_playlist=run_id == latest)
-            finally:
-                self._close(deps)
-        except Exception:
-            logger.exception("Night download pass crashed")
-        finally:
-            self.download_lock.release()
+                deps = self._deps_factory()
+                try:
+                    for run_id in downloads.runs_with_missing(deps.conn, pass_no=1):
+                        downloads.retry_missing(deps.conn, run_id, 2, int(self.now().timestamp()))
+                        try:
+                            self._run_pass(deps, run_id, 2)
+                        except Exception:
+                            logger.exception("Night download pass of run %s failed", run_id)
+                finally:
+                    self._close(deps)
+            except Exception:
+                logger.exception("Night download pass crashed")
 
     def reset(self, delete_files: bool) -> dict[str, object] | None:
         """Start over: optionally delete downloads (not favorites), then forget recommendations.
-        None if a run is in progress."""
+        None if a run or a download pass is in progress."""
 
-        def work() -> dict[str, object]:
-            deps = self._deps_factory()
+        def work() -> dict[str, object] | None:
+            if not self.download_lock.acquire(blocking=False):
+                return None  # the pass would keep filing tracks into a wiped folder
             try:
-                files = None
-                if delete_files:
-                    if deps.library is None:
-                        files = housekeeping.Report(mode="wipe", errors=["Jellyfin is not configured"])
-                    else:
-                        files = housekeeping.wipe(
-                            deps.conn,
-                            deps.library,  # type: ignore[arg-type]
-                            housekeeping.configured_root(deps.settings),
-                            self.now().timestamp(),
-                        )
-                return {"counts": reset_recommendations(deps.conn), "files": files}
+                deps = self._deps_factory()
+                try:
+                    files = None
+                    if delete_files:
+                        if deps.library is None:
+                            files = housekeeping.Report(mode="wipe", errors=["Jellyfin is not configured"])
+                        else:
+                            files = housekeeping.wipe(
+                                deps.conn,
+                                deps.library,  # type: ignore[arg-type]
+                                housekeeping.configured_root(deps.settings),
+                                self.now().timestamp(),
+                            )
+                    return {"counts": reset_recommendations(deps.conn), "files": files}
+                finally:
+                    self._close(deps)
             finally:
-                self._close(deps)
+                self.download_lock.release()
 
         return self.exclusive(work)
 

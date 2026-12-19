@@ -47,3 +47,10 @@ def test_reset_clears_recommendations_and_keeps_everything_else(conn):
 
 def test_reset_on_empty_database_reports_zero(conn):
     assert reset_recommendations(conn) == {"runs": 0, "suggestions": 0, "rejections": 0, "seeds_used": 0}
+
+
+def test_reset_forgets_an_interrupted_download_pass(conn):
+    conn.execute("INSERT INTO kv (key, value) VALUES ('download_pass', '{}')")
+    conn.commit()
+    reset_recommendations(conn)
+    assert conn.execute("SELECT count(*) FROM kv WHERE key = 'download_pass'").fetchone()[0] == 0

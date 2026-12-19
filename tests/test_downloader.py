@@ -292,9 +292,9 @@ def test_a_finished_transfer_is_filed_even_after_the_time_limit(conn, tmp_path):
     assert downloader.run_pass(1, pass_no=1) == {"done": 1}
 
 
-def test_restart_after_the_move_keeps_the_filed_track(conn, tmp_path):
+def test_restart_after_the_move_keeps_the_filed_track_and_tags_it(conn, tmp_path):
     add_run(conn)
-    downloader, slskd, _clock, folders, _ = make(conn, tmp_path)
+    downloader, slskd, _clock, folders, written = make(conn, tmp_path)
     filed = folders.discoveries / "Blur" / "Blur" / "02 - Song 2.flac"
     filed.parent.mkdir(parents=True)
     filed.write_bytes(b"x")
@@ -303,6 +303,7 @@ def test_restart_after_the_move_keeps_the_filed_track(conn, tmp_path):
                      size=100, transfer_id="t-a", path=str(filed), attempts=1)
     assert downloader.run_pass(1, pass_no=1) == {"done": 1}
     assert slskd.removed == ["a"] and list(folders.discoveries.rglob("*.flac")) == [filed]
+    assert [path for path, _ in written] == [filed]
 
 
 def test_a_failed_move_marks_the_track_missing_and_goes_on(conn, tmp_path, monkeypatch):
@@ -366,3 +367,21 @@ def test_unsafe_names_become_safe_folders(conn, tmp_path):
     downloader.run_pass(1, pass_no=1)
     (path,) = list(folders.discoveries.rglob("*.flac"))
     assert path.relative_to(folders.discoveries).parts == ("AC_DC", "_The Razors Edge", "Thunderstruck.flac")
+
+
+def test_move_across_disks_keeps_the_copy_when_slskd_folder_is_read_only(tmp_path, monkeypatch):
+    source = tmp_path / "in" / "a.flac"
+    source.parent.mkdir()
+    source.write_bytes(b"audio")
+    monkeypatch.setattr(downloader_module.os, "rename", lambda s, d: (_ for _ in ()).throw(OSError(errno.EXDEV, "x")))
+    real_unlink = type(source).unlink
+
+    def read_only(self, missing_ok=False):
+        if self == source:
+            raise PermissionError("read-only")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(source), "unlink", read_only)
+    target = tmp_path / "out" / "a.flac"
+    downloader_module._move(source, target)
+    assert target.read_bytes() == b"audio"
