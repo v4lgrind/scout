@@ -78,3 +78,66 @@ def test_a_requested_variant_needs_the_same_variant():
 def test_search_text_is_main_artist_and_core_title():
     assert search_text("Calvin Harris & Dua Lipa", "One Kiss (Remastered)") == "calvin harris one kiss"
     assert search_text("Rihanna", "Work feat. Drake") == "rihanna work"
+
+
+def test_variant_title_with_guest_still_needs_the_same_variant():
+    title = "Song (feat. Drake) [Kaytranada Remix]"
+    assert pick("X", title, f("@@a\\X\\Song.flac")) == []
+    assert pick("X", title, f("@@a\\X\\Song (Other Remix).flac")) == []
+    right = f("@@a\\X\\Song (feat. Drake) [Kaytranada Remix].flac")
+    assert pick("X", title, right) == [right]
+
+
+def test_dollar_in_names_matches_folded_paths():
+    assert pick("A$AP Rocky", "Praise the Lord", f("@@a\\ASAP Rocky\\Praise the Lord.flac"))
+    assert search_text("A$AP Rocky", "Praise the Lord") == "asap rocky praise the lord"
+
+
+def test_title_after_a_dash_is_not_taken_for_a_version():
+    assert pick("Oasis", "Live Forever", f("@@a\\Oasis\\01 - Live Forever.flac"))
+    assert pick("Oasis", "Live Forever", f("@@a\\Oasis - Live Forever.flac"))
+    assert pick("Goo Goo Dolls", "Acoustic #3", f("@@a\\Goo Goo Dolls\\05 - Acoustic #3.flac"))
+    assert pick("Oasis", "Live Forever", f("@@a\\Oasis\\Live Forever (Live).flac")) == []
+
+
+def test_names_made_of_punctuation_do_not_match_everything():
+    assert pick("!!!", "?", f("@@a\\Anyone\\Anything.flac")) == []
+
+
+def test_live_album_folder_is_dropped_when_duration_is_unknown():
+    live = f("@@a\\Oasis\\Familiar to Millions (Live)\\01 - Wonderwall.flac", length=None)
+    assert pick("Oasis", "Wonderwall", live) == []
+
+
+def test_mp3_at_the_bitrate_threshold_is_kept_below_dropped():
+    ok = f("@@a\\Blur\\Song 2.mp3", bit_rate=256)
+    assert pick("Blur", "Song 2", ok, f("@@b\\Blur\\Song 2.mp3", user="b", bit_rate=255)) == [ok]
+
+
+def test_duration_gap_of_ten_seconds_is_kept_eleven_dropped():
+    assert pick("Blur", "Song 2", f("@@a\\Blur\\Song 2.flac", length=330))
+    assert pick("Blur", "Song 2", f("@@a\\Blur\\Song 2.flac", length=331)) == []
+
+
+def test_shorter_queue_first_when_slots_are_equal():
+    long_q = f("@@l\\Blur\\Song 2.flac", user="l", queue=9)
+    short_q = f("@@s\\Blur\\Song 2.flac", user="s", queue=1)
+    assert pick("Blur", "Song 2", long_q, short_q) == [short_q, long_q]
+
+
+def test_the_best_file_of_a_peer_is_the_one_kept():
+    mp3 = f("@@a\\Blur\\Song 2.mp3", bit_rate=320)
+    flac = f("@@a\\Blur\\Song 2.flac")
+    assert pick("Blur", "Song 2", mp3, flac) == [flac]
+
+
+def test_untitled_keeps_its_brackets():
+    assert pick("Sigur Rós", "(Untitled)", f("@@a\\Sigur Ros\\Untitled.flac"))
+    assert pick("Sigur Rós", "(Untitled)", f("@@a\\Sigur Ros\\Svefn-g-englar.flac")) == []
+
+
+def test_another_remix_featuring_the_same_artists_is_dropped():
+    title = "Intro (Fred Falke remix)"
+    other = f("@@a\\C_Club\\Alan Braxe, Fred Falke - Intro (Jerome Robins 'Trocadero' Remix).flac")
+    underscored = f("@@b\\Alan_Braxe\\02-alan_braxe_and_fred_falke-intro_(fred_falke_remix)-d11dff.flac", user="b")
+    assert pick("Alan Braxe & Fred Falke", title, other, underscored) == [underscored]

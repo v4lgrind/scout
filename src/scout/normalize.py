@@ -66,17 +66,40 @@ _VARIANT = re.compile(
 _EXTRA_FOLDS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe", "ß": "ss", "$": "s"})
 
 
+def fold_text(s: str) -> str:
+    """A free text (a file path, a name) folded like names, in order, with "feat." parts kept."""
+    return " ".join(_NON_WORD.sub(" ", _fold(s.casefold().translate(_EXTRA_FOLDS))).split())
+
+
 def words(s: str) -> set[str]:
-    """The words of a free text (a file path, a name), folded like names, "feat." parts kept."""
-    return set(_NON_WORD.sub(" ", _fold(s).translate(_EXTRA_FOLDS)).split())
+    return set(fold_text(s).split())
 
 
-def is_variant(title: str) -> bool:
-    """Whether a title names a remix, live or other alternate version ("Song (X Remix)",
-    "Song - Live"), not the original. "Original Mix", remasters and radio edits are originals."""
+def _tails(title: str) -> list[str]:
+    """The bracketed parts and the part after the last " - ", where a version is named."""
     parts = re.findall(r"\(([^)]*)\)|\[([^\]]*)\]", title)
     tails = [a or b for a, b in parts]
     m = _LAST_DASH.fullmatch(title)
     if m:
         tails.append(m.group(2))
-    return any(_VARIANT.search(_fold(tail)) for tail in tails)
+    return tails
+
+
+def _names_version(tail: str) -> bool:
+    return bool(_VARIANT.search(_fold(tail.replace("_", " "))))
+
+
+def version_tails(title: str) -> list[set[str]]:
+    """The words of each part of ``title`` that names a version ("Intro (X remix)" → {x, remix})."""
+    return [words(tail) for tail in _tails(title) if _names_version(tail)]
+
+
+def is_variant(title: str, title_words: set[str] | None = None) -> bool:
+    """Whether a title names a remix, live or other alternate version ("Song (X Remix)",
+    "Song - Live"), not the original. "Original Mix", remasters and radio edits are originals.
+
+    With ``title_words`` (a file name checked against a wanted title), a part that is exactly the
+    wanted title is not a version: "01 - Live Forever" is the song "Live Forever"."""
+    return any(
+        _names_version(tail) for tail in _tails(title) if title_words is None or words(tail) != title_words
+    )
