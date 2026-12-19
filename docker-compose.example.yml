@@ -27,3 +27,10 @@ services:
       - DISCOVERIES_PATH=${DISCOVERIES_PATH}/
       # Everything else (ListenBrainz, LLM, Jellyfin, slskd, notifications…) is set in the setup
       # wizard. Any setting can also be given here instead; see the README, "Configuration".
+    # To reach slskd and Jellyfin by container name (http://slskd:5030), join their network.
+    # If your slskd API key is limited to some networks (CIDR), include this network's range.
+    # networks:
+    #   - media
+# networks:
+#   media:
+#     external: true

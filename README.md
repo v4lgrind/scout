@@ -72,7 +72,7 @@ A warm, plain interface in English or French, light or dark following your syste
    mkdir -p data discoveries
    ```
 
-2. Fill `.env`: only folders. `SLSKD_DOWNLOADS_DIR` is the folder where slskd saves finished downloads; Scout must be allowed to write in it, since it moves the files out (run slskd as uid 1000, or `chown` the folder).
+2. Fill `.env`: only folders. To reach slskd and Jellyfin by container name (`http://slskd:5030`), put Scout on their Docker network (commented block in the compose file); otherwise use the host's address. `SLSKD_DOWNLOADS_DIR` is the folder where slskd saves finished downloads; Scout must be allowed to write in it, since it moves the files out (run slskd as uid 1000, or `chown` the folder).
 3. In Jellyfin, mount the discoveries folder at `DISCOVERIES_PATH` (for example `- /path/to/discoveries:/discoveries` in Jellyfin's compose file) and add a music library on it. See [Recommended layout](#recommended-layout).
 4. Start Scout:
 

@@ -487,9 +487,9 @@ def test_week_shows_each_download_state_and_a_retry_button(conn):
     runner = RetryRunner()
     client = client_for(conn, env, runner=runner)
     page = client.get(f"/runs/{run_id}/tracks").text
-    for key in ("download.done", "download.wait", "download.missing"):
+    for key in ("download.done", "download.wait"):
         assert t(key) in page
-    assert "no matching file on Soulseek" in page
+    assert t("download.missing_because", error="no matching file on Soulseek") in page
     assert "retry-downloads" not in page  # not while a track is still downloading
     conn.execute("UPDATE downloads SET status = 'done' WHERE status = 'downloading'")
     conn.commit()

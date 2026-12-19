@@ -178,7 +178,6 @@
   "jellyfin.never": "Jamais téléchargé",
   "download.done": "Téléchargé",
   "download.wait": "En file ou en cours de téléchargement",
-  "download.missing": "Pas téléchargé",
   "download.retry": "Réessayer les morceaux manquants",
   "download.retry_hint": "Recherche à nouveau sur Soulseek les morceaux marqués ✖.",
   "download.retry_started": "{count} morceaux remis en file : ils se téléchargent en arrière-plan.",

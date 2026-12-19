@@ -50,6 +50,8 @@ def run(
     downloader: Downloader | None = None,
 ) -> JobResult:
     """Download the run's queued tracks, then put the downloaded ones in the Jellyfin playlist."""
+    if downloader is None and not folders(deps).incoming.is_dir():
+        raise FileNotFoundError(f"slskd's downloads folder {folders(deps).incoming} is not mounted in Scout")
     conn = _own_connection(deps.conn)
     try:
         downloader = downloader or Downloader(conn, slskd_client(deps), deps.lb, folders(deps), sleep=sleep)

@@ -61,7 +61,7 @@ def _jellyfin_library(settings: Settings, http: httpx.Client) -> Check:
         for folder in folders if isinstance(folder, dict)
         for loc in folder.get("Locations") or []
     ]
-    if wanted not in locations:
+    if not any(wanted == loc or wanted.startswith(loc + "/") for loc in locations):
         return label, False, t("downloads.check.no_library", path=str(settings.get("discoveries_path")))
     return label, True, t("downloads.check.ok")
 

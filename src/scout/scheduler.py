@@ -322,8 +322,13 @@ class Runner:
             try:
                 deps = self._deps_factory()
                 try:
-                    for run_id in downloads.runs_with_missing(deps.conn, pass_no=1):
+                    runs = downloads.runs_with_missing(deps.conn, pass_no=1)
+                    for run_id in runs:
                         downloads.retry_missing(deps.conn, run_id, 2, int(self.now().timestamp()))
+                    # The latest run goes through too, even complete: Jellyfin may have indexed
+                    # some files too late for yesterday's playlist.
+                    latest = downloads.latest_run(deps.conn)
+                    for run_id in runs + ([latest] if latest is not None and latest not in runs else []):
                         try:
                             self._run_pass(deps, run_id, 2)
                         except Exception:

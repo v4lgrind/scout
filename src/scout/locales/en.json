@@ -188,7 +188,6 @@
   "jellyfin.never": "Never downloaded",
   "download.done": "Downloaded",
   "download.wait": "Queued or downloading",
-  "download.missing": "Not downloaded",
   "download.retry": "Retry the missing tracks",
   "download.retry_hint": "Searches Soulseek again for the tracks marked ✖.",
   "download.retry_started": "{count} tracks queued again: they download in the background.",
