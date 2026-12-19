@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -56,13 +58,25 @@ class Transfer:
         return any(word in self.state for word in _FAILED_STATES)
 
 
+def _extension(f: dict[str, Any]) -> str:
+    if f.get("extension"):
+        return str(f["extension"]).lower().lstrip(".")
+    name = str(f.get("filename", "")).replace("\\", "/").rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def _user(username: str) -> str:
+    """A username as one URL path segment: slskd decodes it, and "#", "/" or "%" are valid in names."""
+    return quote(username, safe="")
+
+
 def _files(response: dict[str, Any]) -> list[SlskdFile]:
     return [
         SlskdFile(
             username=response.get("username", ""),
             filename=f.get("filename", ""),
             size=int(f.get("size") or 0),
-            extension=(f.get("extension") or f.get("filename", "").rsplit(".", 1)[-1]).lower().lstrip("."),
+            extension=_extension(f),
             bit_rate=f.get("bitRate"),
             length_s=f.get("length"),
             locked=bool(f.get("isLocked")),
@@ -109,8 +123,16 @@ class SlskdClient:
             raise SlskdError(f"slskd sent invalid JSON to {method} {path}") from exc
 
     def check(self) -> None:
-        """Raise SlskdError if slskd is unreachable or refuses the API key."""
+        """Raise SlskdError if slskd is unreachable, refuses the API key, or the key is read-only."""
         self._request("GET", "/searches")
+        # Stopping an unknown search needs a read-write key and changes nothing: 404 means allowed.
+        try:
+            self._request("PUT", f"/searches/{uuid.uuid4()}")
+        except SlskdError as exc:
+            if exc.status == 403:
+                raise SlskdError("the slskd API key is read-only: Scout needs a read-write key", 403) from exc
+            if exc.status != 404:
+                raise
 
     def search(self, text: str) -> list[SlskdFile]:
         """Files offered for ``text``, once the search is over. The search is always deleted."""
@@ -120,7 +142,8 @@ class SlskdClient:
             if not self._wait_complete(path, SEARCH_WAIT_S):
                 # Responses are only returned once the search is over: stop it, then wait.
                 self._request("PUT", path)
-                self._wait_complete(path, STOP_WAIT_S)
+                if not self._wait_complete(path, STOP_WAIT_S):
+                    raise SlskdError("slskd search did not stop in time")
             responses = self._json("GET", f"{path}/responses") or []
         finally:
             try:
@@ -150,24 +173,39 @@ class SlskdClient:
                 return True
         return False
 
-    def enqueue(self, username: str, filename: str, size: int) -> None:
-        """Ask slskd to download one file from ``username``."""
-        self._request("POST", f"/transfers/downloads/{username}", json=[{"filename": filename, "size": size}])
+    def enqueue(self, username: str, filename: str, size: int) -> str:
+        """Ask slskd to download one file from ``username``; returns the transfer id.
 
-    def transfer(self, username: str, filename: str) -> Transfer | None:
-        """The download of ``filename`` from ``username``, or None if slskd does not know it."""
+        shortcut: this endpoint is marked obsolete in slskd (use batches), move when it is removed."""
+        path = f"/transfers/downloads/{_user(username)}"
+        for attempt in range(1, BUSY_RETRIES + 1):
+            try:
+                data = self._json("POST", path, json=[{"filename": filename, "size": size}]) or {}
+                break
+            except SlskdError as exc:
+                if exc.status != 429 or attempt == BUSY_RETRIES:
+                    raise
+                self._sleep(attempt)
+        enqueued = data.get("enqueued") or []
+        if data.get("failed") or not enqueued or not enqueued[0].get("id"):
+            raise SlskdError("slskd did not enqueue the download")
+        return str(enqueued[0]["id"])
+
+    def transfer(self, username: str, transfer_id: str) -> Transfer | None:
+        """A download's state, or None if slskd no longer knows it."""
         try:
-            data = self._json("GET", f"/transfers/downloads/{username}") or {}
+            f = self._json("GET", f"/transfers/downloads/{_user(username)}/{quote(transfer_id, safe='')}") or {}
         except SlskdError as exc:
             if exc.status == 404:
                 return None
             raise
-        for directory in data.get("directories") or []:
-            for f in directory.get("files") or []:
-                if f.get("filename") == filename:
-                    return Transfer(str(f.get("id")), str(f.get("state", "")), int(f.get("bytesTransferred") or 0))
-        return None
+        return Transfer(transfer_id, str(f.get("state", "")), int(f.get("bytesTransferred") or 0))
 
     def remove(self, username: str, transfer_id: str) -> None:
-        """Cancel the download if it still runs, and drop it from slskd's list."""
-        self._request("DELETE", f"/transfers/downloads/{username}/{transfer_id}", params={"remove": "true"})
+        """Cancel the download if it still runs, and drop it from slskd's list (already gone: fine)."""
+        try:
+            self._request("DELETE", f"/transfers/downloads/{_user(username)}/{quote(transfer_id, safe='')}",
+                          params={"remove": "true"})
+        except SlskdError as exc:
+            if exc.status != 404:
+                raise
