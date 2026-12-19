@@ -15,7 +15,7 @@
   "login.error": "Wrong username or password.",
 
   "setup.title": "First-time setup",
-  "setup.intro": "Connect your ListenBrainz account and your LLM server. Jellyfin and notifications are optional and can be added later in the settings.",
+  "setup.intro": "Connect your ListenBrainz account and your LLM server. Jellyfin, slskd (to download the tracks) and notifications can also be added later in the settings.",
   "setup.section.account": "Account",
   "setup.password": "Password",
   "setup.password_confirm": "Repeat the password",

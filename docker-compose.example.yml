@@ -1,13 +1,11 @@
-# Scout + Explo. Quick start (details in the README, "Install"):
+# Scout. Quick start (details in the README, "Install"):
 #   1. cp docker-compose.example.yml docker-compose.yml && cp .env.example .env, then fill .env
-#   2. mkdir -p data explo discoveries   (created by you, so Scout and Explo can write in them)
-#   3. In Jellyfin, mount the discoveries folder at DISCOVERIES_PATH and add it as a music library
-#      named like JELLYFIN_DISCOVERIES_LIBRARY
-#   4. docker compose up -d, then open Scout on :8080 and Explo on :7288
-# Every value comes from .env, filled once for both services.
+#   2. mkdir -p data discoveries   (created by you, so Scout, uid 1000, can write in them)
+#   3. In Jellyfin, mount the discoveries folder at DISCOVERIES_PATH and add a music library on it
+#   4. docker compose up -d, then open Scout on :8080: the setup wizard asks for the rest
+# Prerequisite: slskd (https://github.com/slskd/slskd), already running, with a read-write API key.
 
 services:
-  # --- Scout (required): builds the weekly playlist ----------------------------------------
   scout:
     image: ghcr.io/v4lgrind/scout:latest
     container_name: scout
@@ -18,101 +16,14 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
-      # Same path as in Jellyfin: lets Scout tidy the folder (Settings -> Housekeeping).
+      # Where Scout files the downloads: same path as in Jellyfin.
       - ${DISCOVERIES_DIR}:${DISCOVERIES_PATH}
+      # slskd's downloads folder: Scout moves finished downloads out of it.
+      - ${SLSKD_DOWNLOADS_DIR}:/slskd-downloads
       # Only if you set KEEP_DESTINATION (favorites moved to your library), again at Jellyfin's path:
       # - /path/to/your/music:/music
     environment:
       - TZ=${TZ}
-      - LISTENBRAINZ_USER=${LISTENBRAINZ_USER}
-      - LISTENBRAINZ_TOKEN=${LISTENBRAINZ_TOKEN}
-      # Empty values are ignored: they can then be set in Scout's web UI instead.
-      - LLM_BASE_URL=${LLM_BASE_URL}
-      - LLM_API_KEY=${LLM_API_KEY}
-      - LLM_MODEL=${LLM_MODEL}
-      - JELLYFIN_URL=${JELLYFIN_URL}
-      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY}
-      - JELLYFIN_USER=${JELLYFIN_USER}
       - DISCOVERIES_PATH=${DISCOVERIES_PATH}/
-      - WEBHOOK_URL=${WEBHOOK_URL}
-      - NOTIFY_URLS=${NOTIFY_URLS}
-      # Every other setting (schedule, playlist title, notifications, housekeeping...) can be set
-      # in the web UI or here; see the README, "Configuration".
-    # depends_on:
-    #   - ollama
-
-  # --- Explo (recommended): downloads the playlist into the discoveries folder -------------
-  # After Scout's first run, open Explo's web UI, import the playlist URL shown in Scout
-  # and schedule it weekly (see the README, "Explo import").
-  explo:
-    image: ghcr.io/lumepart/explo:latest
-    container_name: explo
-    restart: unless-stopped
-    ports:
-      - "7288:7288"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - ./explo:/opt/explo/config
-      - ${DISCOVERIES_DIR}:/data/
-      # With slskd (below):
-      # - ./slskd/downloads:/slskd/
-    environment:
-      # Same uid as Scout, so Scout's housekeeping can delete what Explo downloads.
-      - PUID=1000
-      - PGID=1000
-      - TZ=${TZ}
-      - WEB_UI=true
-      - WEB_ENV_PATH=/opt/explo/config/.env
-      # Explo's web UI has no password unless you set these:
-      # - UI_USERNAME=
-      # - UI_PASSWORD=
-      - LISTENBRAINZ_USER=${LISTENBRAINZ_USER}
-      - LISTENBRAINZ_USER_TOKEN=${LISTENBRAINZ_TOKEN}
-      - EXPLO_SYSTEM=jellyfin
-      - SYSTEM_URL=${JELLYFIN_URL}
-      - SYSTEM_USERNAME=${JELLYFIN_USER}
-      - API_KEY=${JELLYFIN_API_KEY}
-      - LIBRARY_NAME=${JELLYFIN_DISCOVERIES_LIBRARY}
-      - USE_SUBDIRECTORY=false
-      - PATH_TEMPLATE={{Artist}}/{{Album}}/{{File}}
-      # YouTube needs no account. With slskd running, use "slskd,youtube" to try Soulseek first.
-      - DOWNLOAD_SERVICES=youtube
-      # With slskd:
-      # - SLSKD_URL=http://slskd:5030
-      # - SLSKD_API_KEY=${SLSKD_API_KEY}
-      # - SLSKD_MIGRATE_DOWNLOADS=true
-
-  # --- slskd (optional): Soulseek client, better audio quality than YouTube ----------------
-  # Needs a Soulseek account. Uncomment, fill the SLSKD_* values in .env, then enable it in Explo
-  # above. Soulseek expects you to share some music: see https://github.com/slskd/slskd
-  # slskd:
-  #   image: slskd/slskd:latest
-  #   container_name: slskd
-  #   restart: unless-stopped
-  #   user: "1000:1000"
-  #   ports:
-  #     - "5030:5030"
-  #   volumes:
-  #     - ./slskd:/app
-  #   environment:
-  #     - SLSKD_REMOTE_CONFIGURATION=true
-  #     - SLSKD_SLSK_USERNAME=${SLSKD_SLSK_USERNAME}
-  #     - SLSKD_SLSK_PASSWORD=${SLSKD_SLSK_PASSWORD}
-  #     - SLSKD_API_KEY=${SLSKD_API_KEY}
-
-  # --- Ollama (optional): local LLM server -------------------------------------------------
-  # Uncomment, then set LLM_BASE_URL=http://ollama:11434/v1 in .env.
-  # ollama:
-  #   image: ollama/ollama:latest
-  #   container_name: ollama
-  #   restart: unless-stopped
-  #   volumes:
-  #     - ./ollama:/root/.ollama
-  #   deploy:
-  #     resources:
-  #       reservations:
-  #         devices:
-  #           - driver: nvidia
-  #             count: all
-  #             capabilities: [gpu]
+      # Everything else (ListenBrainz, LLM, Jellyfin, slskd, notifications…) is set in the setup
+      # wizard. Any setting can also be given here instead; see the README, "Configuration".

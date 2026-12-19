@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Scout downloads each week's tracks itself through your slskd (Soulseek): FLAC first, else MP3 at
+  256 kbps or more, the right length and version, up to 3 files per track and 2 hours per pass. Files
+  are filed as `Artist/Album/` in the discoveries folder with MusicBrainz tags, and the Jellyfin
+  playlist "Scout" is replaced with them. Missing tracks are retried the next night, then with a
+  **Retry** button on the week page, which shows ✔ / … / ✖ per track.
+- slskd in the setup wizard (a wrong or read-only key is refused) and a **Test downloads** button in
+  Settings → Library that checks slskd, both folders and the Jellyfin library.
+- `downloads_done` notification: "37/50 tracks in Jellyfin".
 - French web interface: `UI_LANGUAGE` (auto follows the browser, or en / fr).
 - `NEW_TRACKS` and `KNOWN_TRACKS`: playlist size per category (40 and 10 by default).
 - `LLM_EXTRA_BODY`: extra JSON options for every LLM request (e.g. to turn off thinking).
@@ -24,6 +32,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Explo is no longer needed: the example compose file runs Scout only, `.env` only holds folders,
+  and every token is set in the setup wizard.
+- `JELLYFIN_EXPLO_PATH` is now `DISCOVERIES_PATH` (stored values are migrated); `EXPLO_FETCH_DAY`
+  and `EXPLO_FETCH_TIME` are gone.
 - New look: warm light and dark theme with the Nunito Sans font (served locally), orange kept for buttons, cards, pill tabs and coloured verdict pills.
 - README: notifications, settings by tab, two tested model setups (DeepSeek on OpenRouter, Gemma 4 31B on llama.cpp) and new screenshots.
 - When Scout picks a title itself (fallback), it skips remixes, live and other alternate versions.
