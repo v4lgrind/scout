@@ -73,6 +73,7 @@ def _serve(conn: sqlite3.Connection, host: str, port: int) -> int:
     # Started even before setup: an unconfigured scheduled attempt fails and notifies.
     scheduler = build_scheduler(runner, load())
     scheduler.start()
+    runner.resume_downloads()
     try:
         uvicorn.run(create_app(conn, runner, os.environ, scheduler=scheduler), host=host, port=port)
     finally:
