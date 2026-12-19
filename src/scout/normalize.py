@@ -62,6 +62,15 @@ _VARIANT = re.compile(
 )
 
 
+# Letters NFKD leaves whole; only used by words(), so stored normalized keys do not change.
+_EXTRA_FOLDS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe", "ß": "ss", "$": "s"})
+
+
+def words(s: str) -> set[str]:
+    """The words of a free text (a file path, a name), folded like names, "feat." parts kept."""
+    return set(_NON_WORD.sub(" ", _fold(s).translate(_EXTRA_FOLDS)).split())
+
+
 def is_variant(title: str) -> bool:
     """Whether a title names a remix, live or other alternate version ("Song (X Remix)",
     "Song - Live"), not the original. "Original Mix", remasters and radio edits are originals."""
