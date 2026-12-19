@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 # Children before parents: suggestions, rejections and seeds reference runs.
-RESET_TABLES = ("suggestions", "rejections", "seeds_used", "runs")
+RESET_TABLES = ("downloads", "suggestions", "rejections", "seeds_used", "runs")
 
 
 def reset_recommendations(conn: sqlite3.Connection) -> dict[str, int]:

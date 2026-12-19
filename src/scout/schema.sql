@@ -29,3 +29,10 @@ CREATE TABLE IF NOT EXISTS rejections (
   category TEXT NOT NULL, seed TEXT NOT NULL, artist TEXT NOT NULL, titles TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seeds_used (run_id INTEGER NOT NULL REFERENCES runs(id), used_at INTEGER NOT NULL, name_norm TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mb_cache (key TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS downloads (
+  suggestion_id INTEGER PRIMARY KEY REFERENCES suggestions(id),
+  status TEXT NOT NULL DEFAULT 'pending',                  -- pending|downloading|done|missing
+  pass_no INTEGER NOT NULL DEFAULT 1, attempts INTEGER NOT NULL DEFAULT 0,
+  username TEXT, filename TEXT, size INTEGER, transfer_id TEXT,  -- the file being downloaded
+  started_at INTEGER, progress_at INTEGER, bytes INTEGER,       -- to cancel a stalled download
+  path TEXT, error TEXT, updated_at INTEGER NOT NULL);

@@ -1,0 +1,103 @@
+"""The download state of each suggested track, so a download pass can resume after a restart."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+_COLUMNS = frozenset({
+    "status", "pass_no", "attempts", "username", "filename", "size", "transfer_id",
+    "started_at", "progress_at", "bytes", "path", "error",
+})
+UNFINISHED = ("pending", "downloading")
+
+
+@dataclass(frozen=True)
+class Download:
+    suggestion_id: int
+    run_id: int
+    artist: str
+    title: str
+    recording_mbid: str
+    status: str
+    pass_no: int
+    attempts: int
+    username: str | None
+    filename: str | None
+    size: int | None
+    transfer_id: str | None
+    started_at: int | None
+    progress_at: int | None
+    bytes: int | None
+    path: str | None
+    error: str | None
+    updated_at: int
+
+
+_SELECT = (
+    "SELECT d.suggestion_id, s.run_id, s.artist_name AS artist, s.title, s.recording_mbid, d.status, "
+    "d.pass_no, d.attempts, d.username, d.filename, d.size, d.transfer_id, d.started_at, d.progress_at, "
+    "d.bytes, d.path, d.error, d.updated_at FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id"
+)
+
+
+def queue(conn: sqlite3.Connection, run_id: int, now_ts: int) -> int:
+    """Add the run's tracks as pending downloads (tracks already queued are left alone)."""
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO downloads (suggestion_id, updated_at) SELECT id, ? FROM suggestions WHERE run_id = ?",
+        (now_ts, run_id),
+    )
+    conn.commit()
+    return cur.rowcount
+
+
+def unfinished(conn: sqlite3.Connection) -> list[Download]:
+    rows = conn.execute(
+        f"{_SELECT} WHERE d.status IN ({','.join('?' * len(UNFINISHED))}) ORDER BY d.suggestion_id",
+        UNFINISHED,
+    )
+    return [Download(**dict(r)) for r in rows]
+
+
+def update(conn: sqlite3.Connection, suggestion_id: int, now_ts: int, **fields: object) -> None:
+    unknown = set(fields) - _COLUMNS
+    if unknown:
+        raise ValueError(f"unknown download fields: {sorted(unknown)}")
+    assignments = ", ".join(f"{name} = ?" for name in fields)
+    conn.execute(
+        f"UPDATE downloads SET {assignments}, updated_at = ? WHERE suggestion_id = ?",
+        (*fields.values(), now_ts, suggestion_id),
+    )
+    conn.commit()
+
+
+def retry_missing(conn: sqlite3.Connection, run_id: int, pass_no: int, now_ts: int) -> int:
+    """Put the run's missing tracks back in the queue for pass ``pass_no``."""
+    cur = conn.execute(
+        "UPDATE downloads SET status = 'pending', pass_no = ?, attempts = 0, username = NULL, filename = NULL, "
+        "size = NULL, transfer_id = NULL, started_at = NULL, progress_at = NULL, bytes = NULL, error = NULL, "
+        "updated_at = ? WHERE status = 'missing' "
+        "AND suggestion_id IN (SELECT id FROM suggestions WHERE run_id = ?)",
+        (pass_no, now_ts, run_id),
+    )
+    conn.commit()
+    return cur.rowcount
+
+
+def runs_with_missing(conn: sqlite3.Connection, pass_no: int) -> list[int]:
+    """Runs whose last pass was ``pass_no`` and left tracks missing."""
+    rows = conn.execute(
+        "SELECT DISTINCT s.run_id FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id "
+        "WHERE d.status = 'missing' AND d.pass_no = ? ORDER BY s.run_id",
+        (pass_no,),
+    )
+    return [r[0] for r in rows]
+
+
+def summary(conn: sqlite3.Connection, run_id: int) -> dict[str, int]:
+    rows = conn.execute(
+        "SELECT d.status, count(*) FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id "
+        "WHERE s.run_id = ? GROUP BY d.status",
+        (run_id,),
+    )
+    return {status: n for status, n in rows}
