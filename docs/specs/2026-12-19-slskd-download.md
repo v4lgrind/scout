@@ -12,8 +12,10 @@ through the user's existing slskd (Soulseek). Explo is removed. YouTube comes la
 - Scout publishes the ListenBrainz playlist first (unchanged), then a **background scheduler job**
   downloads it. Each track's state is stored in a `downloads` table, so a restart resumes the pass, and
   the night pass and the Retry button reuse the same job.
-- Per track: search slskd for "artist title", keep audio files only, FLAC first then MP3 ≥ 256 kbps,
-  duration within a few seconds of MusicBrainz, no variants (`is_variant`: remix, live…).
+- Per track: search slskd for "main artist + title" (guests and brackets dropped), keep audio files
+  only, FLAC first then MP3 ≥ 256 kbps, duration within 10 s of MusicBrainz (skipped when unknown),
+  title and main-artist words present in the path, and `scout.normalize.is_variant` applied to the
+  file name (remix, live…) unless the requested title is itself a variant.
 - Persistence (Explo's defaults): up to 3 files per track, a download stalled 15 min is cancelled,
   2 h max for the pass. A second pass the next night retries the missing tracks only. Then ✖ on the week
   page and a Retry button.
