@@ -1,6 +1,6 @@
 # Scout
 
-A self-hosted service that gives you a fresh weekly discovery playlist without relying on ListenBrainz's recommendation engine. It reads your listening history from ListenBrainz, asks an LLM for discoveries, checks that every suggestion exists on MusicBrainz, and publishes a public ListenBrainz playlist that [Explo](https://github.com/LumePart/Explo) can import into Jellyfin.
+A self-hosted service that gives you a fresh weekly discovery playlist without relying on ListenBrainz's recommendation engine. It reads your listening history from ListenBrainz, asks an LLM for discoveries, checks that every suggestion exists on MusicBrainz, and publishes a public ListenBrainz playlist, then downloads the tracks through your [slskd](https://github.com/slskd/slskd) (Soulseek) into a Jellyfin playlist.
 
 ## What it does / Why
 
@@ -18,8 +18,10 @@ ListenBrainz history --> LLM (any OpenAI-compatible API)
         public ListenBrainz playlist (same MBID, replaced weekly)
                               |
                               v
-              Explo imports it --> Jellyfin library
+   slskd downloads it --> Jellyfin playlist "Scout"
 ```
+
+Once the playlist is published, Scout searches each track on Soulseek (FLAC first, else MP3 at 256 kbps or more, with the right length and no remix or live version unless asked), downloads it, files it as `Artist/Album/` in the discoveries folder with MusicBrainz tags, and fills the Jellyfin playlist "Scout". It tries up to 3 files per track and gives up on a pass after 2 hours; the next night it retries the missing tracks once, and the week page has a **Retry** button.
 
 The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs at least 60 % of its tracks (30 of the default 50) to be published. If a step fails, it retries hourly, up to 6 times, then keeps last week's playlist and sends a notification.
 
@@ -31,21 +33,23 @@ A warm, plain interface in English or French, light or dark following your syste
 
 ![History page](docs/screenshots/history.png)
 
-**Weekly playlist**: new artists and artists you know, each track with the reason the LLM gave, the artist it started from, its verdict and whether it reached Jellyfin. Titles Scout picked itself are marked.
+**Weekly playlist**: new artists and artists you know, each track with the reason the LLM gave, the artist it started from, its verdict and its download (✔ downloaded, … queued or downloading, ✖ not found, with a button to retry the missing ones). Titles Scout picked itself are marked.
 
 ![Weekly playlist page](docs/screenshots/week.png)
 
 ![Weekly playlist page, dark theme](docs/screenshots/week-dark.png)
 
-**First-time setup**: password, ListenBrainz account and LLM server; Jellyfin and notifications are optional.
+**First-time setup**: password, ListenBrainz account and LLM server, then Jellyfin, slskd and notifications.
 
 ![Setup wizard](docs/screenshots/setup.png)
 
-**Settings**: five tabs (General, LLM, Library, Notifications, Maintenance). Tokens and keys are never shown back; notification URLs only show their scheme and host. The interface is in English or French.
+**Settings**: five tabs (General, LLM, Library, Notifications, Maintenance); the Library tab holds Jellyfin, slskd, housekeeping and the **Test downloads** button. Tokens and keys are never shown back; notification URLs only show their scheme and host. The interface is in English or French.
 
 ![Settings, General tab](docs/screenshots/settings.png)
 
 ![Settings, LLM tab](docs/screenshots/settings-llm.png)
+
+![Settings, Library tab](docs/screenshots/settings-library.png)
 
 ![Settings, Notifications tab](docs/screenshots/settings-notifications.png)
 
@@ -54,61 +58,51 @@ A warm, plain interface in English or French, light or dark following your syste
 - A music server (Jellyfin, Navidrome, Plex…) that sends what you play to ListenBrainz: Scout learns your taste from that history. With Jellyfin, install the ListenBrainz plugin (Dashboard → Plugins → Catalog) and enter your ListenBrainz token in it.
 - A ListenBrainz account and [user token](https://listenbrainz.org/settings/).
 - An OpenAI-compatible LLM API, cloud or local (see [Choosing a model](#choosing-a-model)).
-- Optional: Jellyfin (favorites as a like signal, housekeeping), a webhook or another service for notifications.
-- [Explo](https://github.com/LumePart/Explo), to download the tracks into your library. It is included in the example compose file. Without it the playlist still works on ListenBrainz, but Scout cannot tell which tracks reached your library, so it learns only from re-listens.
+- [slskd](https://github.com/slskd/slskd), already running and logged in to Soulseek, with an API key that has the **read-write** role (Scout searches and downloads with it). If the key is limited to some networks (CIDR), include the one Scout connects from. Soulseek expects you to share some music.
+- Jellyfin, with a music library on the discoveries folder (see [Recommended layout](#recommended-layout)). Without Jellyfin, the tracks are still downloaded but there is no Jellyfin playlist, no favorites signal and no housekeeping.
+- Optional: a webhook or another service for notifications.
 
 ## Install
 
-The example compose file starts Scout and Explo together (Explo downloads from YouTube; slskd and Ollama are optional blocks), with one `.env` file for both.
-
-1. Get the two files and create the folders (create them yourself so Scout and Explo, both uid 1000, can write in them):
+1. Get the two files and create the folders (create them yourself so Scout, uid 1000, can write in them):
 
    ```sh
    cp docker-compose.example.yml docker-compose.yml
    cp .env.example .env
-   mkdir -p data explo discoveries
+   mkdir -p data discoveries
    ```
 
-2. Fill `.env`: ListenBrainz, LLM (or leave it empty and use Scout's setup page) and Jellyfin.
-3. In Jellyfin, mount the discoveries folder at `DISCOVERIES_PATH` (for example `- /path/to/discoveries:/discoveries` in Jellyfin's compose file) and add it as a new music library named like `JELLYFIN_DISCOVERIES_LIBRARY`. See [Recommended layout](#recommended-layout).
-4. Start everything:
+2. Fill `.env`: only folders. `SLSKD_DOWNLOADS_DIR` is the folder where slskd saves finished downloads; Scout must be allowed to write in it, since it moves the files out (run slskd as uid 1000, or `chown` the folder).
+3. In Jellyfin, mount the discoveries folder at `DISCOVERIES_PATH` (for example `- /path/to/discoveries:/discoveries` in Jellyfin's compose file) and add a music library on it. See [Recommended layout](#recommended-layout).
+4. Start Scout:
 
    ```sh
    docker compose up -d
    ```
 
-Scout listens on port 8080 and keeps its SQLite database in `./data`; Explo's web UI is on port 7288. Values set in `.env` show as locked in Scout's settings; change them in `.env` and run `docker compose up -d` again.
+Scout listens on port 8080 and keeps its SQLite database in `./data`. Values set in the compose file show as locked in Scout's settings; change them there and run `docker compose up -d` again.
 
-Explo's web UI has no password by default: set `UI_USERNAME` and `UI_PASSWORD` in its `environment` if other people can reach port 7288.
-
-Scout alone: keep only the `scout` service. Its container starts as root only to create `/data` and give it to the `app` user (uid 1000), then drops privileges; to run as another user from the start, set `user: "1000:1000"` (or your own uid:gid), and make the data folder writable by that user.
+Scout's container starts as root only to create `/data` and give it to the `app` user (uid 1000), then drops privileges; to run as another user from the start, set `user: "1000:1000"` (or your own uid:gid), and make the folders writable by that user.
 
 ## First run
 
-1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then complete what `.env` did not set (LLM, optionally Jellyfin and notifications).
-2. Click **Run now** to generate the first playlist (about 10 to 30 minutes, depending on the model). The public playlist is created on the first run.
-3. Copy the playlist URL: **Open the playlist on ListenBrainz** at the top of the history page.
-
-## Explo import
-
-1. Open Explo's web interface (port 7288). Its setup wizard is already filled from `.env`: confirm it. Then import a custom playlist by pasting the playlist URL.
-2. Set auto-refresh to **7 days**. The playlist keeps the same MBID and its content is replaced each week, so Explo follows it automatically.
-3. Explo refreshes at 04:00 and its download job is a separate cron that reads the cache. Make the download for this playlist run **after** the 04:00 refresh (for example 05:00), otherwise it downloads last week's content.
+1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then ListenBrainz, the LLM, Jellyfin, slskd and notifications. The wizard refuses a slskd key that is wrong or read-only.
+2. In **Settings → Library**, click **Test downloads**: it checks slskd, both folders and the Jellyfin library.
+3. Click **Run now** to generate the first playlist (about 10 to 30 minutes, depending on the model). The downloads then start in the background; follow them on the week page (✔ downloaded, … downloading, ✖ not found).
 
 ## Recommended layout
 
 Keep discoveries out of your main music library, so they do not mix with your albums and can be wiped in one go:
 
-1. Point Explo's downloads at a folder of their own, outside your music library, for example `/srv/discoveries` (not `/srv/music/discoveries`).
-2. In Jellyfin, add it as a separate music library, for example "Discoveries", and set Explo's `LIBRARY_NAME` to that library.
-3. Set `DISCOVERIES_PATH` to that folder **as Jellyfin sees it** (its path inside the Jellyfin container), for example `/discoveries/`.
-4. Mount that folder in Scout too, **at the same path as in Jellyfin**, if you want Scout's housekeeping (below).
+1. Use a folder of its own for discoveries, outside your music library, for example `/srv/discoveries` (not `/srv/music/discoveries`).
+2. In Jellyfin, add it as a separate music library, for example "Discoveries".
+3. Set `DISCOVERIES_PATH` to that folder **as Jellyfin sees it** (its path inside the Jellyfin container), for example `/discoveries/`, and mount it in Scout **at the same path**.
 
 Do not move your existing music to reorganise it: Jellyfin treats moved files as new items and loses their play counts and favorites.
 
 ## Housekeeping
 
-Scout can keep the discoveries folder tidy every night (04:30 by default, after Explo's download):
+Scout can keep the discoveries folder tidy every night (04:30 by default):
 
 - files that are not Jellyfin favorites are deleted once they are older than 30 days (`HOUSEKEEPING_DAYS`);
 - favorites are moved to `KEEP_DESTINATION` (for example your main library, as `Artist/Album/file`) and marked favorite again in Jellyfin, since Jellyfin gives moved files a new id. Leave it empty to keep favorites where they are; they are then never deleted.
@@ -118,7 +112,7 @@ It is off by default. Set **Housekeeping** to *Trial* first: Scout then only lis
 Requirements:
 
 - the discoveries folder (and `KEEP_DESTINATION`, if set) is mounted in Scout at the **same path** as in Jellyfin;
-- Scout runs as uid 1000: it must be allowed to write in those folders (for example run Explo with the same uid, or `chown` the folder);
+- Scout runs as uid 1000: it must be allowed to write in those folders (`chown` them if needed);
 - Jellyfin must be configured: without the list of favorites, Scout never deletes anything.
 
 ## Starting over
@@ -129,11 +123,11 @@ To forget every recommendation (past weeks, verdicts, excluded artists, used see
 docker compose exec scout scout reset --yes
 ```
 
-Settings, listening history and the playlist address are kept, so Explo keeps following the same playlist. In the web UI you can also tick **Also delete the downloaded files that are not favorites**; otherwise empty the discoveries folder yourself, then rescan the Jellyfin library.
+Settings, listening history and the playlist address are kept. Start over is refused while a download pass runs. In the web UI you can also tick **Also delete the downloaded files that are not favorites**; otherwise empty the discoveries folder yourself, then rescan the Jellyfin library.
 
 ## Notifications
 
-Scout can tell you when a run fails, when the playlist had to be recreated (re-import it in Explo) and, if you want, when each playlist is published. Set it up in **Settings → Notifications**: fill in one destination, the other or both; every notification goes to all of them.
+Scout can tell you when a run fails, when the ListenBrainz playlist had to be recreated and, if you want, when each week's tracks are in Jellyfin ("37/50 tracks in Jellyfin"). Set it up in **Settings → Notifications**: fill in one destination, the other or both; every notification goes to all of them.
 
 - **Webhook** (`WEBHOOK_URL`): Scout sends a JSON `POST` you can plug into n8n, Home Assistant, a chat bot…
 
@@ -143,7 +137,7 @@ Scout can tell you when a run fails, when the playlist had to be recreated (re-i
    "playlist_url": "https://listenbrainz.org/playlist/…", "tracks": 50, "week": "2026-W49"}
   ```
 
-  `event` is one of `playlist_published`, `playlist_recreated`, `run_failed`, `housekeeping_error`, or `test` for the **Send a test notification** button of the Notifications tab.
+  `event` is one of `playlist_published` (without slskd), `downloads_done` (after the first download pass), `playlist_recreated`, `run_failed`, `housekeeping_error`, or `test` for the **Send a test notification** button of the Notifications tab.
 - **Other services** (`NOTIFY_URLS`): ntfy, Discord, Gotify, Telegram, e-mail and about 100 more, written as URLs such as `ntfy://topic` or `discord://webhook_id/token`. The formats are those of [Apprise](https://github.com/caronc/apprise/wiki); separate several URLs with spaces.
 
 **Send a test notification** (Notifications tab) uses the saved settings and tells you which destinations got it ("Notification sent to: webhook (n8n.example.com), ntfy"). Once saved, the URLs show only their scheme and host, such as `ntfy://•••`: leave them as they are to keep them, empty a field to remove it, or type a whole new URL to replace it.
@@ -204,13 +198,13 @@ Settings can be set in the web UI (Settings, in five tabs) or with environment v
 |---|---|---|
 | `WEBHOOK_URL` | - | URL that receives a JSON `POST` for each notification (see [Notifications](#notifications)). **Secret.** |
 | `NOTIFY_URLS` | - | Other services (ntfy, Discord, Gotify…), as Apprise URLs separated by spaces. **Secret.** |
-| `NOTIFY_ON_SUCCESS` | `false` | Also notify when a playlist is published. |
+| `NOTIFY_ON_SUCCESS` | `false` | Also notify when a playlist is published (with slskd: once its first download pass is over). |
 
 **Maintenance**
 
 | Environment variable | Default | Description |
 |---|---|---|
-| `PREFETCH_TIME` | `03:30` | Time of the nightly MusicBrainz cache refresh (HH:MM). |
+| `PREFETCH_TIME` | `03:30` | Time of the nightly MusicBrainz cache refresh and of the download pass that retries missing tracks (HH:MM). |
 | `RETRY_COUNT` | `6` | Maximum retries after a failed run. |
 | `RETRY_INTERVAL_MINUTES` | `60` | Minutes between retries. |
 
@@ -244,7 +238,7 @@ docker compose exec scout scout eval --model <name>
 
 - Every proposed track is recorded. Likes come from Jellyfin favorites, matched by recording MBID or normalized artist and title (never by Jellyfin id, which changes when files move). Re-listens in ListenBrainz are the other signal.
 - Verdict after 30 days. New-artist track: success with a favorite or at least 3 listens of the artist; otherwise the artist is excluded for 8 weeks. Known-artist track: success with a favorite or at least 2 listens of the track; otherwise only that track is excluded.
-- Tracks that were never available (replaced before Explo ran, or never found in the Explo folder) get no verdict.
+- Tracks that were never available (not found on Soulseek, or replaced by the next week before they were downloaded) get no verdict.
 - Successes become positive examples in later prompts.
 
 ## Privacy
