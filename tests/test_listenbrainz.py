@@ -9,6 +9,7 @@ from scout.listenbrainz import (
     ListenBrainzError,
     ListenBrainzUnavailable,
     LookupMatch,
+    RecordingInfo,
 )
 
 BASE = "https://api.listenbrainz.org"
@@ -352,3 +353,25 @@ def test_lookup_recordings_retries_server_errors():
     )
     (match,) = make().lookup_recordings([("Artist 0", "Song 0")])
     assert match is not None and route.call_count == 2
+
+
+@respx.mock
+def test_recording_info_reads_length_and_album_in_batches():
+    def reply(request):
+        mbids = request.url.params["recording_mbids"].split(",")
+        assert request.url.params["inc"] == "release" and len(mbids) <= 50
+        return httpx.Response(200, json={
+            m: {"recording": {"length": 122_400, "name": "Song 2"}, "release": {"name": "Blur"}} for m in mbids
+        } | ({"r-none": {"recording": {}}} if "r-none" in mbids else {}))
+
+    route = respx.get(f"{BASE}/1/metadata/recording/").mock(side_effect=reply)
+    mbids = [f"r{i}" for i in range(60)] + ["r-none"]
+    info = make().recording_info(mbids)
+    assert route.call_count == 2
+    assert info["r0"] == RecordingInfo(length_s=122, album="Blur")
+    assert info["r-none"] == RecordingInfo(length_s=None, album=None)
+
+
+@respx.mock
+def test_recording_info_of_nothing_makes_no_request():
+    assert make().recording_info([]) == {}
