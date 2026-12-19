@@ -6,8 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-19
+
+First public version.
+
 ### Added
 
+- Weekly discovery playlist: about 40 tracks from artists you have never played and 10 unplayed
+  tracks from artists you listened to in the last 90 days, published as one public ListenBrainz
+  playlist that keeps the same MBID every week.
+- Recommendations from any OpenAI-compatible LLM (Ollama, OpenRouter, Open WebUI…), with
+  streaming so proxies such as Cloudflare do not cut long generations, and a 15-minute cap per call.
+- Every suggestion is checked before publishing: ListenBrainz batch lookup first, then MusicBrainz,
+  with up to 3 replacement rounds and a fallback to a popular real track.
+- Local 30-day MusicBrainz cache refreshed every night, and tolerance to MusicBrainz outages.
+- Learning from Jellyfin favorites and repeat listens, with an 8-week cool-down for suggested artists.
+- Scheduler (Sunday 21:00 by default) with hourly retries and Apprise notifications.
+- Web UI: setup wizard, history, per-week tracks with the LLM's reasons, run now, settings, optional login.
+- `scout eval` command to compare models and prompts without publishing.
+- Docker image `ghcr.io/v4lgrind/scout`.
 - Scout downloads each week's tracks itself through your slskd (Soulseek): FLAC first, else MP3 at
   256 kbps or more, the right length and version, up to 3 files per track and 2 hours per pass. Files
   are filed as `Artist/Album/` in the discoveries folder with MusicBrainz tags, and the Jellyfin
@@ -48,31 +65,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   600. Each answer is capped at 8192 tokens.
 - A request the model fails twice (reasoning loop, invalid output) is skipped instead of aborting
   the run.
-- The example compose file now starts Scout and Explo together (YouTube downloads; slskd and
-  Ollama as optional blocks), configured from one shared `.env` file.
 - README: DeepSeek V4 Pro on OpenRouter is the tested setup; accuracy depends on the chosen model.
   The privacy section now says the history goes to the configured LLM.
 - Default playlist description no longer says "self-hosted LLM".
-
-## [0.1.0] - 2026-11-29
-
-First public version.
-
-### Added
-
-- Weekly discovery playlist: about 40 tracks from artists you have never played and 10 unplayed
-  tracks from artists you listened to in the last 90 days, published as one public ListenBrainz
-  playlist that keeps the same MBID every week (for Explo).
-- Recommendations from any OpenAI-compatible LLM (Ollama, OpenRouter, Open WebUI…), with
-  streaming so proxies such as Cloudflare do not cut long generations, and a 15-minute cap per call.
-- Every suggestion is checked before publishing: ListenBrainz batch lookup first, then MusicBrainz,
-  with up to 3 replacement rounds and a fallback to a popular real track.
-- Local 30-day MusicBrainz cache refreshed every night, and tolerance to MusicBrainz outages.
-- Learning from Jellyfin favorites and repeat listens, with an 8-week cool-down for suggested artists.
-- Scheduler (Sunday 21:00 by default) with hourly retries and Apprise notifications.
-- Web UI: setup wizard, history, per-week tracks with the LLM's reasons, run now, settings, optional login.
-- `scout eval` command to compare models and prompts without publishing.
-- Docker image `ghcr.io/v4lgrind/scout`.
 
 [Unreleased]: https://github.com/v4lgrind/scout/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/v4lgrind/scout/releases/tag/v0.1.0
