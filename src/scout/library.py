@@ -70,7 +70,8 @@ class JellyfinLibrary:
             # Created first: if Jellyfin fails, the user keeps last week's playlist.
             resp = self._http.post(
                 self._base + "/Playlists",
-                json={"Name": name, "Ids": item_ids, "UserId": user_id, "MediaType": "Audio"},
+                # Jellyfin makes playlists public by default: this one is only for its user.
+                json={"Name": name, "Ids": item_ids, "UserId": user_id, "MediaType": "Audio", "IsPublic": False},
                 headers=self._headers,
             )
             resp.raise_for_status()
