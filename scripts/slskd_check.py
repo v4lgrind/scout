@@ -27,12 +27,20 @@ SEARCH_WAIT_S = 25
 PARALLEL_SEARCHES = 3
 MIN_MP3_BITRATE = 256
 MAX_DURATION_GAP_S = 10
+LOW_QUALITY = "qualité trop basse (MP3 < 256 kbps ou autre format)"
+ERROR_PREFIX = "erreur slskd : "
 
-# Même liste que scout.normalize.is_variant : remix, live et autres versions.
+# Copie de scout.normalize : _VARIANT, _LAST_DASH et is_variant (remix, live et autres versions).
 VARIANT_WORDS = re.compile(
     r"\b(remix|rmx|rework|bootleg|live|acoustic|unplugged|instrumental|karaoke|a ?cappella|acapella"
     r"|demo|cover|sped up|slowed|nightcore|reverb)\b"
+    r"|\b(?<!original )(club|extended|dub) mix\b"
 )
+LAST_DASH = re.compile(r"(.*) [-–—] (.*)", re.DOTALL)
+# Ce qui sépare l'artiste principal des invités dans un crédit ("A feat. B", "A & B", "A x B").
+CREDIT_SEPARATOR = re.compile(r"\s+(?:feat\.?|ft\.?|featuring|&|x|vs\.?|with)\s+|,", re.IGNORECASE)
+# Lettres que NFKD ne décompose pas.
+EXTRA_FOLDS = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe", "ß": "ss", "$": "s"})
 
 
 @dataclass
@@ -56,7 +64,8 @@ def fold(text: str) -> str:
     """Met le texte en minuscules sans accents ni ponctuation, pour comparer des noms."""
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
-    text = text.casefold().replace("&", " and ").replace("'", "").replace("’", "")
+    text = text.casefold().translate(EXTRA_FOLDS)
+    text = text.replace("&", " and ").replace("'", "").replace("’", "")
     return re.sub(r"[\W_]+", " ", text).strip()
 
 
@@ -65,14 +74,39 @@ def words(text: str) -> set[str]:
     return set(fold(text).split())
 
 
-def title_without_brackets(title: str) -> str:
-    """Retire les parties entre parenthèses ou crochets d'un titre ("Song (Remastered)" → "Song")."""
-    return re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title)
+def main_artist(credit: str) -> str:
+    """Garde l'artiste principal d'un crédit ("Calvin Harris & Dua Lipa" → "Calvin Harris")."""
+    return CREDIT_SEPARATOR.split(credit, maxsplit=1)[0]
 
 
-def is_variant(text: str) -> bool:
-    """Dit si le texte désigne une autre version du morceau (remix, live…)."""
-    return bool(VARIANT_WORDS.search(fold(text)))
+def core_title(title: str) -> str:
+    """Retire du titre les parties entre parenthèses et les invités ("Work feat. Drake" → "Work")."""
+    without_brackets = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title)
+    without_guests = re.split(r"\s+(?:feat\.?|ft\.?|featuring)\s+", without_brackets, flags=re.IGNORECASE)[0]
+    return without_guests if fold(without_guests) else title  # "(Untitled)" garde ses parenthèses
+
+
+def required_words(name: str) -> set[str]:
+    """Donne les mots qui doivent figurer dans le fichier ; "the" est facultatif (sauf s'il est seul)."""
+    all_words = words(name)
+    return all_words - {"the"} or all_words
+
+
+def is_variant(name: str) -> bool:
+    """Dit si un titre ou nom de fichier désigne une autre version (« Song (Remix) », « Song - Live »).
+
+    Comme dans Scout, seuls les parenthèses, crochets et la partie après le dernier tiret comptent :
+    le groupe Live dans « Live - Lightning Crashes » n'en fait pas une version live."""
+    tails = [a or b for a, b in re.findall(r"\(([^)]*)\)|\[([^\]]*)\]", name)]
+    last_dash = LAST_DASH.fullmatch(name)
+    if last_dash:
+        tails.append(last_dash.group(2))
+    return any(VARIANT_WORDS.search(fold(tail)) for tail in tails)
+
+
+def search_text(track: Track) -> str:
+    """Donne la recherche Soulseek : artiste principal et titre, sans ponctuation ni invités."""
+    return f"{fold(main_artist(track.artist))} {fold(core_title(track.title))}"
 
 
 # --- Choix du fichier --------------------------------------------------------------------
@@ -87,9 +121,9 @@ def file_basename(path: str) -> str:
 def file_matches_track(path: str, length_s: int | None, track: Track) -> bool:
     """Dit si un fichier Soulseek correspond au morceau : titre, artiste, version et durée."""
     basename = file_basename(path)
-    if not words(title_without_brackets(track.title)) <= words(basename):
+    if not required_words(core_title(track.title)) <= words(basename):
         return False
-    if not words(track.artist) - {"the"} <= words(path):
+    if not required_words(main_artist(track.artist)) <= words(path):
         return False
     if is_variant(basename) and not is_variant(track.title):
         return False
@@ -99,7 +133,7 @@ def file_matches_track(path: str, length_s: int | None, track: Track) -> bool:
 
 def file_quality(file: dict) -> str | None:
     """Classe un fichier : "flac", "mp3" (≥ 256 kbps) ou None s'il n'est pas acceptable."""
-    extension = (file.get("extension") or file.get("filename", "").rsplit(".", 1)[-1]).lower()
+    extension = (file.get("extension") or file.get("filename", "").rsplit(".", 1)[-1]).lower().lstrip(".")
     if extension == "flac":
         return "flac"
     if extension == "mp3" and (file.get("bitRate") or 0) >= MIN_MP3_BITRATE:
@@ -128,7 +162,7 @@ def best_quality(responses: list[dict], track: Track) -> tuple[str | None, str]:
     if "mp3" in qualities:
         return "mp3", "ok"
     if found_match:
-        return None, "qualité trop basse"
+        return None, LOW_QUALITY
     return None, "aucun fichier correspondant"
 
 
@@ -204,19 +238,36 @@ class Slskd:
         self.base = base_url.rstrip("/") + "/api/v0"
         self.headers = {"X-API-Key": api_key}
 
+    def check_access(self) -> None:
+        """Arrête le script tout de suite si slskd est injoignable ou refuse la clé API."""
+        try:
+            http_json("GET", f"{self.base}/searches", self.headers)
+        except (OSError, ValueError) as error:
+            sys.exit(f"slskd injoignable ou clé API refusée ({self.base}) : {error}")
+
     def search(self, text: str) -> list[dict]:
-        """Lance une recherche, attend qu'elle se termine, renvoie les réponses puis l'efface."""
+        """Lance une recherche, attend qu'elle se termine, renvoie les réponses ; l'efface toujours."""
         search = http_json("POST", f"{self.base}/searches", self.headers,
                            {"searchText": text, "searchTimeout": SEARCH_TIMEOUT_MS})
-        search_id = search["id"]
+        url = f"{self.base}/searches/{search['id']}"
+        try:
+            if not self.wait_until_complete(url):
+                http_json("PUT", url, self.headers)  # arrête la recherche avant de l'effacer
+            return http_json("GET", f"{url}/responses", self.headers) or []
+        finally:
+            try:
+                http_json("DELETE", url, self.headers)
+            except (OSError, ValueError):
+                pass  # une recherche oubliée ne fausse pas le bilan
+
+    def wait_until_complete(self, url: str) -> bool:
+        """Attend la fin de la recherche, au plus SEARCH_WAIT_S secondes ; dit si elle a fini."""
         deadline = time.monotonic() + SEARCH_WAIT_S
         while time.monotonic() < deadline:
             time.sleep(3)
-            if http_json("GET", f"{self.base}/searches/{search_id}", self.headers).get("isComplete"):
-                break
-        responses = http_json("GET", f"{self.base}/searches/{search_id}/responses", self.headers) or []
-        http_json("DELETE", f"{self.base}/searches/{search_id}", self.headers)
-        return responses
+            if (http_json("GET", url, self.headers) or {}).get("isComplete"):
+                return True
+        return False
 
 
 # --- Programme ---------------------------------------------------------------------------
@@ -224,40 +275,68 @@ class Slskd:
 
 def check_track(slskd: Slskd, track: Track) -> Result:
     """Cherche un morceau dans slskd et note la meilleure qualité trouvée."""
-    query = f"{track.artist} {title_without_brackets(track.title)}"
     try:
-        responses = slskd.search(" ".join(query.split()))
-    except OSError as error:
-        return Result(track, None, f"erreur slskd : {error}")
+        responses = slskd.search(search_text(track))
+    except Exception as error:  # noqa: BLE001 — une erreur sur un morceau ne doit pas perdre les autres
+        return Result(track, None, f"{ERROR_PREFIX}{type(error).__name__}: {error}")
     best, reason = best_quality(responses, track)
     return Result(track, best, reason)
 
 
 def print_report(results: list[Result]) -> None:
-    """Affiche le détail par morceau puis le taux de réussite."""
+    """Affiche le détail par morceau puis le taux de réussite, erreurs slskd mises à part."""
     for result in results:
         mark = {"flac": "FLAC", "mp3": "MP3 "}.get(result.best, " ✖  ")
         detail = "" if result.best else f"  ({result.reason})"
         print(f"{mark}  {result.track.artist} — {result.track.title}{detail}")
+    errors = sum(1 for r in results if r.reason.startswith(ERROR_PREFIX))
+    searched = len(results) - errors
     found = sum(1 for r in results if r.best)
     flac = sum(1 for r in results if r.best == "flac")
-    total = len(results) or 1
-    print(f"\nTrouvés : {found}/{len(results)} ({found * 100 // total} %), dont FLAC : {flac}")
+    rate = found * 100 // searched if searched else 0
+    print(f"\nTrouvés : {found}/{searched} ({rate} %), dont FLAC : {flac}")
+    if errors:
+        print(f"{errors} morceau(x) en erreur slskd, exclus du taux : relance le script pour eux.")
 
 
 def self_test() -> None:
     """Vérifie la logique de choix des fichiers sur des cas connus."""
+
+    def best(track: Track, *files: dict) -> str | None:
+        return best_quality([{"files": list(files)}], track)[0]
+
+    def flac(path: str, length: int | None = 320, **extra) -> dict:
+        return {"filename": path, "length": length, **extra}
+
     track = Track("Daft Punk", "One More Time", 320)
-    good = {"filename": "@@x\\Music\\Daft Punk\\Discovery\\01 - One More Time.flac", "length": 321}
-    remix = {"filename": "@@x\\Daft Punk\\One More Time (Club Remix).flac", "length": 320}
-    other = {"filename": "@@x\\Daft Punk\\Aerodynamic.flac", "length": 320}
-    low_mp3 = {"filename": "@@x\\Daft Punk\\One More Time.mp3", "bitRate": 128, "length": 320}
-    long_edit = {"filename": "@@x\\Daft Punk\\One More Time.flac", "length": 600}
-    assert best_quality([{"files": [good]}], track) == ("flac", "ok")
-    assert best_quality([{"files": [remix, other]}], track)[0] is None
-    assert best_quality([{"files": [low_mp3]}], track) == (None, "qualité trop basse")
-    assert best_quality([{"files": [long_edit]}], track)[0] is None
+    assert best(track, flac("@@x\\Music\\Daft Punk\\Discovery\\01 - One More Time.flac", 321)) == "flac"
+    assert best(track, flac("@@x\\Daft Punk\\One More Time (Club Remix).flac"),
+                flac("@@x\\Daft Punk\\Aerodynamic.flac")) is None
+    assert best(track, flac("@@x\\Daft Punk\\One More Time (Extended Mix).flac")) is None
+    assert best(track, flac("@@x\\Daft Punk\\One More Time.flac", 600)) is None
+    assert best(track, flac("@@x\\Daft Punk\\One More Time.flac", None)) == "flac"  # durée inconnue
+    assert best(track, flac("@@x\\Daft Punk\\One More Time.flac", isLocked=True)) is None
+    assert best(track, flac("@@x\\Daft Punk\\One More Time.flac", extension=".flac")) == "flac"
+    assert best(track, flac("@@x\\Daft Punk\\One More Time.mp3", bitRate=320)) == "mp3"
+    assert best_quality([{"files": [flac("@@x\\Daft Punk\\One More Time.mp3", bitRate=128)]}], track) \
+        == (None, LOW_QUALITY)
     assert best_quality([], track) == (None, "aucun résultat")
+
+    # Crédits à plusieurs artistes et invités : seul l'artiste principal est exigé.
+    assert best(Track("Calvin Harris & Dua Lipa", "One Kiss", None), flac("@@x\\Calvin Harris\\One Kiss.flac")) == "flac"
+    assert best(Track("Daft Punk feat. Romanthony", "One More Time", None),
+                flac("@@x\\Daft Punk\\One More Time.flac")) == "flac"
+    assert best(Track("Rihanna", "Work feat. Drake", None), flac("@@x\\Rihanna\\Work.flac")) == "flac"
+    assert search_text(Track("Calvin Harris & Dua Lipa", "One Kiss (Remastered)", None)) == "calvin harris one kiss"
+
+    # Noms piégeux : groupe nommé Live, titre « variante », accents, lettres non décomposées.
+    assert best(Track("Live", "Lightning Crashes", None), flac("@@x\\Live\\Live - Lightning Crashes.flac")) == "flac"
+    assert best(Track("Oasis", "Live Forever", None), flac("@@x\\Oasis\\Live Forever.flac")) == "flac"
+    assert best(Track("Röyksopp", "Eple", None), flac("@@x\\Royksopp\\Eple.flac")) == "flac"
+    assert best(Track("The Beatles", "Help!", None), flac("@@x\\Beatles\\Help.flac")) == "flac"
+
+    assert recording_mbid({"identifier": ["https://musicbrainz.org/recording/abc"]}) == "abc"
+    assert recording_mbid({"identifier": "https://musicbrainz.org/recording/abc/"}) == "abc"
     assert playlist_mbid("https://listenbrainz.org/playlist/9e5e3a2c-cf77-457b-8984-00046b45019f/") \
         == "9e5e3a2c-cf77-457b-8984-00046b45019f"
     print("self-test ok")
@@ -272,9 +351,11 @@ def main() -> None:
         sys.exit(__doc__)
     base_url = os.environ.get("SLSKD_URL", "http://localhost:5030")
     api_key = os.environ.get("SLSKD_API_KEY") or getpass.getpass("Clé API slskd : ")
-    tracks = playlist_tracks(playlist_mbid(sys.argv[1]))
-    print(f"{len(tracks)} morceaux, recherche dans slskd ({base_url})…\n")
     slskd = Slskd(base_url, api_key)
+    slskd.check_access()
+    tracks = playlist_tracks(playlist_mbid(sys.argv[1]))
+    with_duration = sum(1 for track in tracks if track.duration_s)
+    print(f"{len(tracks)} morceaux (durée connue pour {with_duration}), recherche dans slskd ({base_url})…\n")
     with ThreadPoolExecutor(PARALLEL_SEARCHES) as pool:
         results = list(pool.map(lambda track: check_track(slskd, track), tracks))
     print_report(results)
