@@ -40,6 +40,18 @@ Header `X-API-Key`. Base `/api/v0`.
 - `GET /transfers/downloads/{username}` → directories → files with `id`, `state`, `bytesTransferred`
 - `DELETE /transfers/downloads/{username}/{id}?remove=true`
 
+Learned from the real slskd (task 0, 2026-12-19):
+
+- slskd refuses (429) a second `POST /searches` while one is being created: create searches one at a
+  time (searches themselves can run in parallel), retry on 429.
+- Responses are only returned once the search is complete. Set `responseLimit` (100) so it ends early;
+  if it is still running after the wait, stop it (`PUT /searches/{id}`), wait for completion, then read.
+- The Soulseek server sends excluded search phrases (some major artists): those tracks get no response
+  at all. They stay ✖ until YouTube exists.
+- The API key may be restricted to a CIDR range (the user's is the homelab Docker network): Scout must
+  run inside it, or the range must include Scout's address.
+- Result on the 47-track test playlist: 45/47 found (95 %), 43 FLAC. Gate passed.
+
 ## Tasks
 
 0. Standalone stdlib script: search the current playlist in slskd, report the hit rate. Run by the
