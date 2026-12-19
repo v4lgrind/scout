@@ -1,5 +1,8 @@
+import errno
+import os
 from dataclasses import dataclass, field
 
+from scout import downloader as downloader_module
 from scout import downloads
 from scout.db import kv_get
 from scout.downloader import PASS_KEY, Downloader, Folders
@@ -33,13 +36,19 @@ class FakeSlskd:
     enqueued: list = field(default_factory=list)
     removed: list = field(default_factory=list)
     fail_search: bool = False
+    search_failures: int = 0  # the next searches that fail as if slskd were down
+    enqueue_failures: int = 0
 
     def search(self, text):
-        if self.fail_search:
+        if self.fail_search or self.search_failures:
+            self.search_failures = max(0, self.search_failures - 1)
             raise SlskdError("slskd down")
         return self.offers.get(text, [])
 
     def enqueue(self, username, filename, size):
+        if self.enqueue_failures:
+            self.enqueue_failures -= 1
+            raise SlskdError("slskd answered 503", 503)
         self.enqueued.append((username, filename))
         return f"t-{username}"
 
@@ -196,33 +205,145 @@ def test_slskd_down_during_search_marks_missing_with_the_reason(conn, tmp_path):
     assert only(conn)[0]["error"] == "slskd: slskd down"
 
 
-def test_started_over_during_a_pass_does_not_crash(conn, tmp_path):
+def test_started_over_during_a_pass_leaves_the_file_and_cancels_the_transfer(conn, tmp_path):
     add_run(conn)
-    downloader, slskd, *_ = make(conn, tmp_path)
+    downloader, slskd, _clock, folders, _ = make(conn, tmp_path)
     slskd.offers["blur song 2"] = [offer("a", SONG2)]
+    finished = FakeSlskd.transfer
 
     def reset_then_succeed(username, transfer_id):
         conn.execute("DELETE FROM downloads")
         conn.commit()
-        return Transfer(transfer_id, "Completed, Succeeded", 100)
+        return finished(slskd, username, transfer_id)
 
     slskd.transfer = reset_then_succeed
     assert downloader.run_pass(1, pass_no=1) == {}
+    assert not folders.discoveries.exists()
+    assert list(folders.incoming.rglob("*.flac")) and slskd.removed == ["a"]
 
 
-def test_file_renamed_by_slskd_is_found_by_its_size(conn, tmp_path):
+def test_file_renamed_by_slskd_is_found_by_its_size_and_name(conn, tmp_path):
     add_run(conn)
     downloader, slskd, _clock, folders, _ = make(conn, tmp_path)
     slskd.offers["blur song 2"] = [offer("a", SONG2, size=7)]
 
     def finished_under_another_name(username, transfer_id):
-        renamed = folders.incoming / "Blur" / "02 - Song 2_639000000.flac"
-        renamed.parent.mkdir(parents=True, exist_ok=True)
-        renamed.write_bytes(b"x" * 7)
+        other = folders.incoming / "elsewhere"
+        other.mkdir(exist_ok=True)
+        (other / "Other song.flac").write_bytes(b"x" * 7)  # same size, another track
+        (other / "02 - Song 2_639000000.flac").write_bytes(b"x" * 7)
         return Transfer(transfer_id, "Completed, Succeeded", 7)
 
     slskd.transfer = finished_under_another_name
     assert downloader.run_pass(1, pass_no=1) == {"done": 1}
+    assert (folders.discoveries / "Blur" / "Blur" / "02 - Song 2_639000000.flac").exists()
+    assert (folders.incoming / "elsewhere" / "Other song.flac").exists()
+
+
+def test_an_older_file_with_the_same_name_is_not_taken(conn, tmp_path):
+    add_run(conn)
+    downloader, slskd, _clock, folders, _ = make(conn, tmp_path)
+    slskd.offers["blur song 2"] = [offer("a", SONG2)]
+    old = folders.incoming / "Blur" / "02 - Song 2.flac"
+    old.parent.mkdir()
+    old.write_bytes(b"x" * 100)
+    os.utime(old, (10, 10))  # long before the download started (clock at 1000)
+    slskd.transfer = lambda u, t: Transfer(t, "Completed, Succeeded", 100)
+
+    downloader.run_pass(1, pass_no=1)
+    assert old.exists() and not folders.discoveries.exists()
+
+
+def test_finished_file_not_there_yet_is_waited_for_then_the_next_peer_is_tried(conn, tmp_path):
+    add_run(conn)
+    downloader, slskd, clock, *_ = make(conn, tmp_path)
+    slskd.offers["blur song 2"] = [offer("a", SONG2), offer("b", SONG2.replace("@@a", "@@b"))]
+    real = slskd.transfer
+
+    def a_never_arrives(username, transfer_id):
+        if username == "a":
+            return Transfer(transfer_id, "Completed, Succeeded", 100)
+        return real(username, transfer_id)
+
+    slskd.transfer = a_never_arrives
+    assert downloader.run_pass(1, pass_no=1) == {"done": 1}
+    assert clock.t - 1000 >= 300 and slskd.removed == ["a", "b"]
+
+
+def test_slskd_briefly_down_is_tried_again_without_using_attempts(conn, tmp_path):
+    add_run(conn)
+    downloader, slskd, *_ = make(conn, tmp_path)
+    slskd.offers["blur song 2"] = [offer("a", SONG2)]
+    slskd.search_failures = 2
+    slskd.enqueue_failures = 1
+    assert downloader.run_pass(1, pass_no=1) == {"done": 1}
+    assert only(conn)[0]["attempts"] == 1
+
+
+def test_a_finished_transfer_is_filed_even_after_the_time_limit(conn, tmp_path):
+    add_run(conn)
+    downloader, slskd, _clock, _folders, _ = make(conn, tmp_path)
+    (row,) = downloads.unfinished(conn)
+    downloads.update(conn, row.suggestion_id, 0, status="downloading", username="a", filename=SONG2,
+                     size=100, transfer_id="t-a", started_at=0, progress_at=0, bytes=0, attempts=1)
+    slskd.enqueued.append(("a", SONG2))
+    conn.execute("INSERT INTO kv (key, value) VALUES (?, ?)", (PASS_KEY, '{"run_id": 1, "pass_no": 1, "started_at": -9000}'))
+    conn.commit()
+    assert downloader.run_pass(1, pass_no=1) == {"done": 1}
+
+
+def test_restart_after_the_move_keeps_the_filed_track(conn, tmp_path):
+    add_run(conn)
+    downloader, slskd, _clock, folders, _ = make(conn, tmp_path)
+    filed = folders.discoveries / "Blur" / "Blur" / "02 - Song 2.flac"
+    filed.parent.mkdir(parents=True)
+    filed.write_bytes(b"x")
+    (row,) = downloads.unfinished(conn)
+    downloads.update(conn, row.suggestion_id, 0, status="downloading", username="a", filename=SONG2,
+                     size=100, transfer_id="t-a", path=str(filed), attempts=1)
+    assert downloader.run_pass(1, pass_no=1) == {"done": 1}
+    assert slskd.removed == ["a"] and list(folders.discoveries.rglob("*.flac")) == [filed]
+
+
+def test_a_failed_move_marks_the_track_missing_and_goes_on(conn, tmp_path, monkeypatch):
+    add_run(conn, tracks=(("Blur", "Song 2"), ("Blur", "Parklife")))
+    downloader, slskd, *_ = make(conn, tmp_path)
+    slskd.offers["blur song 2"] = [offer("a", SONG2)]
+    slskd.offers["blur parklife"] = [offer("b", "@@b\\Blur\\Parklife.flac")]
+
+    def disk_full(source, target):
+        if "Song 2" in source.name:
+            raise OSError(28, "No space left on device")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(target)
+
+    monkeypatch.setattr(downloader_module, "_move", disk_full)
+    assert downloader.run_pass(1, pass_no=1) == {"done": 1, "missing": 1}
+    assert "No space left" in only(conn)[0]["error"]
+
+
+def test_move_across_disks_copies_without_leaving_partial_files(tmp_path, monkeypatch):
+    source = tmp_path / "in" / "a.flac"
+    source.parent.mkdir()
+    source.write_bytes(b"audio")
+
+    def cross_device(src, dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(downloader_module.os, "rename", cross_device)
+    target = tmp_path / "out" / "x" / "a.flac"
+    downloader_module._move(source, target)
+    assert target.read_bytes() == b"audio" and not source.exists()
+    assert [p.name for p in target.parent.iterdir()] == ["a.flac"]
+
+
+def test_long_and_non_latin_names_keep_their_extension_within_255_bytes():
+    name = downloader_module.safe_file_name("日本語の曲" * 40 + ".flac")
+    assert name.endswith(".flac") and len(name.encode()) <= 200
+
+
+def test_disc_folders_fall_back_to_the_album_folder():
+    assert downloader_module._album_folder("@@u\\Music\\Blur - 13\\CD1\\01 Tender.flac") == "Blur - 13"
 
 
 def test_existing_destination_is_not_overwritten(conn, tmp_path):

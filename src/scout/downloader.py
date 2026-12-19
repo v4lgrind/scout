@@ -7,8 +7,11 @@ pass start in kv, so a restarted container resumes the pass instead of starting 
 
 from __future__ import annotations
 
+import errno
+import glob
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -28,11 +31,15 @@ from scout.tags import TagError, write_tags
 
 logger = logging.getLogger(__name__)
 
-PASS_KEY = "download_pass"
+PASS_KEY = "download_pass"  # one pass at a time: the scheduler's download lock serializes them
 MAX_PASS_S = 2 * 3600
 STALL_S = 15 * 60
 POLL_S = 60
+FIND_GRACE_S = 5 * 60  # slskd may still be moving a finished file out of its incomplete folder
+SLSKD_RETRIES = 3  # slskd unreachable this many times in a row: the track is missing for this pass
+MAX_NAME_BYTES = 200  # ext4 allows 255 bytes per name
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_DISC_FOLDER = re.compile(r"(cd|dis[ck])\s*\d+", re.IGNORECASE)
 
 
 class Slskd(Protocol):
@@ -52,10 +59,22 @@ class Folders:
     discoveries: Path  # where the tracks are filed for Jellyfin
 
 
-def safe_name(name: str) -> str:
+def _truncate(text: str, max_bytes: int) -> str:
+    return text.encode()[:max_bytes].decode(errors="ignore")
+
+
+def safe_name(name: str, max_bytes: int = MAX_NAME_BYTES) -> str:
     """A file or folder name that stays inside its parent on any system."""
-    cleaned = _UNSAFE.sub("_", name).strip().lstrip(".").strip()[:150]
+    cleaned = _truncate(_UNSAFE.sub("_", name).strip().lstrip(".").strip(), max_bytes).strip()
     return cleaned or "Unknown"
+
+
+def safe_file_name(name: str) -> str:
+    """Like ``safe_name``, but a long name is cut before its extension, which Jellyfin needs."""
+    path = Path(_UNSAFE.sub("_", name))
+    suffix = path.suffix if len(path.suffix) <= 6 else ""
+    stem = path.name[: len(path.name) - len(suffix)] if suffix else path.name
+    return safe_name(stem, MAX_NAME_BYTES - len(suffix.encode())) + suffix
 
 
 def _unique(path: Path) -> Path:
@@ -67,8 +86,42 @@ def _unique(path: Path) -> Path:
     return candidate
 
 
-def _remote_name(filename: str) -> str:
-    return re.split(r"[\\/]", filename)[-1]
+def _remote_parts(filename: str) -> list[str]:
+    return [p for p in re.split(r"[\\/]", filename) if p]
+
+
+def _album_folder(filename: str) -> str:
+    """The remote album folder: the file's folder, or its parent for "CD1"-like folders."""
+    folders = _remote_parts(filename)[:-1]
+    while len(folders) > 1 and _DISC_FOLDER.fullmatch(folders[-1].strip()):
+        folders.pop()
+    return folders[-1] if folders else "Unknown"
+
+
+def _move(source: Path, target: Path) -> None:
+    """Move without ever leaving a partial file under the target name."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.rename(source, target)  # same disk: atomic
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    part = target.with_name(target.name + ".part")
+    try:
+        shutil.copy2(source, part)
+        os.replace(part, target)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
+    source.unlink()
+
+
+def _stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat() if path.is_file() else None
+    except OSError:  # removed meanwhile (another tool cleaning slskd's folder)
+        return None
 
 
 class Downloader:
@@ -91,22 +144,27 @@ class Downloader:
         self._tag = tag
         self._info: dict[str, RecordingInfo] = {}
         self._candidates: dict[int, list[SlskdFile]] = {}
+        self._slskd_failures: dict[int, int] = {}
 
     def run_pass(self, run_id: int, pass_no: int) -> dict[str, int]:
         """Download the run's unfinished tracks; returns the run's tracks counted by state."""
         started = self._pass_start(run_id, pass_no)
         self._candidates = {}
+        self._slskd_failures = {}
         self._info = self._recording_info(run_id)
         while rows := self._rows(run_id):
             if self._now() - started >= MAX_PASS_S:
-                self._give_up(rows)
+                for row in rows:
+                    if row.status == "downloading":
+                        self._follow(row)  # a transfer may have finished since the last check
+                self._give_up(self._rows(run_id))
                 break
             for row in rows:
                 if row.status == "pending":
                     self._start(row)
                 else:
                     self._follow(row)
-            if any(r.status == "downloading" for r in self._rows(run_id)):
+            if self._rows(run_id):
                 self._sleep(POLL_S)
         self._conn.execute("DELETE FROM kv WHERE key = ?", (PASS_KEY,))
         self._conn.commit()
@@ -131,8 +189,17 @@ class Downloader:
             logger.warning("Could not read recording lengths from ListenBrainz", exc_info=True)
             return {}
 
-    def _update(self, row: Download, **fields: object) -> None:
-        downloads.update(self._conn, row.suggestion_id, self._now(), **fields)
+    def _update(self, row: Download, **fields: object) -> bool:
+        """Save the track's state; False when the row is gone (the user started over)."""
+        return downloads.update(self._conn, row.suggestion_id, self._now(), **fields)
+
+    def _slskd_down(self, row: Download, exc: SlskdError) -> None:
+        """slskd did not answer: try again at the next check, a few times, then give up."""
+        failures = self._slskd_failures.get(row.suggestion_id, 0) + 1
+        self._slskd_failures[row.suggestion_id] = failures
+        logger.info("slskd failed for %s - %s: %s", row.artist, row.title, exc)
+        if failures >= SLSKD_RETRIES:
+            self._update(row, status="missing", error=f"slskd: {exc}")
 
     def _start(self, row: Download) -> None:
         """Enqueue the next file to try, or mark the track missing when none is left."""
@@ -142,24 +209,34 @@ class Downloader:
             try:
                 found = self._slskd.search(search_text(row.artist, row.title))
             except SlskdError as exc:
-                self._update(row, status="missing", error=f"slskd: {exc}")
+                if exc.transient:
+                    self._slskd_down(row, exc)
+                else:
+                    self._update(row, status="missing", error=f"slskd: {exc}")
                 return
+            self._slskd_failures.pop(row.suggestion_id, None)  # counts failures in a row
             # shortcut: candidates are kept in memory; after a restart a new search may reorder them.
             files = candidates(found, row.artist, row.title, info.length_s if info else None)
             self._candidates[row.suggestion_id] = files
         attempts = row.attempts
         while attempts < len(files):
             file = files[attempts]
-            attempts += 1
             try:
                 transfer_id = self._slskd.enqueue(file.username, file.filename, file.size)
             except SlskdError as exc:
+                if exc.transient:
+                    self._slskd_down(row, exc)  # the same file is tried again: no attempt used
+                    return
                 logger.info("slskd refused a download from %s: %s", file.username, exc)
+                attempts += 1
                 continue
+            attempts += 1
+            self._slskd_failures.pop(row.suggestion_id, None)
             now = self._now()
-            self._update(row, status="downloading", attempts=attempts, username=file.username,
-                         filename=file.filename, size=file.size, transfer_id=transfer_id,
-                         started_at=now, progress_at=now, bytes=0)
+            if not self._update(row, status="downloading", attempts=attempts, username=file.username,
+                                filename=file.filename, size=file.size, transfer_id=transfer_id,
+                                started_at=now, progress_at=now, bytes=0, path=None):
+                self._slskd_remove(file.username, transfer_id)  # started over meanwhile
             return
         error = "no matching file on Soulseek" if not files else "every download failed"
         self._update(row, status="missing", attempts=attempts, error=error)
@@ -167,6 +244,9 @@ class Downloader:
     def _follow(self, row: Download) -> None:
         """Check a running download: finished, failed, stalled or progressing."""
         assert row.username and row.transfer_id
+        if row.path and Path(row.path).exists():  # filed before a restart
+            self._done(row)
+            return
         try:
             transfer = self._slskd.transfer(row.username, row.transfer_id)
         except SlskdError as exc:
@@ -177,55 +257,91 @@ class Downloader:
         elif transfer is None or transfer.failed:
             self._next_file(row)
         elif transfer.bytes_transferred > (row.bytes or 0):
-            self._update(row, bytes=transfer.bytes_transferred, progress_at=self._now())
+            if not self._update(row, bytes=transfer.bytes_transferred, progress_at=self._now()):
+                self._drop(row)
         elif self._now() - (row.progress_at or self._now()) > STALL_S:
             self._next_file(row)
 
+    def _slskd_remove(self, username: str, transfer_id: str) -> None:
+        try:
+            self._slskd.remove(username, transfer_id)
+        except SlskdError as exc:
+            logger.info("Could not remove a transfer from slskd: %s", exc)
+
     def _drop(self, row: Download) -> None:
         if row.username and row.transfer_id:
-            try:
-                self._slskd.remove(row.username, row.transfer_id)
-            except SlskdError as exc:
-                logger.info("Could not remove a transfer from slskd: %s", exc)
+            self._slskd_remove(row.username, row.transfer_id)
 
     def _next_file(self, row: Download) -> None:
         self._drop(row)
         self._update(row, status="pending", transfer_id=None)
 
+    def _done(self, row: Download) -> None:
+        self._drop(row)
+        self._update(row, status="done", error=None)
+
     def _finish(self, row: Download) -> None:
         source = self._locate(row)
         if source is None:
-            self._drop(row)
-            self._update(row, status="missing", error="finished file not found in slskd's folder")
+            if self._now() - (row.progress_at or 0) < FIND_GRACE_S:
+                return  # look again at the next check
+            logger.warning("Finished file not found in slskd's folder: %s", row.filename)
+            self._next_file(row)
             return
+        assert row.filename
         info = self._info.get(row.recording_mbid)
-        album = info.album if info and info.album else source.parent.name
+        album = info.album if info and info.album else _album_folder(row.filename)
         target = _unique(
-            self._folders.discoveries / safe_name(row.artist) / safe_name(album) / safe_name(source.name)
+            self._folders.discoveries / safe_name(row.artist) / safe_name(album) / safe_file_name(source.name)
         )
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(source, target)
+        # The path is saved first: a restart right after the move finds the file instead of losing it.
+        if not self._update(row, path=str(target)):
+            self._drop(row)  # started over: the file stays in slskd's folder
+            return
+        try:
+            _move(source, target)
+        except OSError as exc:
+            logger.warning("Could not move %s to %s: %s", source, target, exc)
+            self._drop(row)
+            self._update(row, status="missing", path=None, error=f"could not file the download: {exc}")
+            return
+        if source.parent != self._folders.incoming:
+            try:
+                source.parent.rmdir()  # only when empty
+            except OSError:
+                pass
         try:
             self._tag(target, artist=row.artist, title=row.title, album=info.album if info else None,
                       recording_mbid=row.recording_mbid, artist_mbid=row.artist_mbid)
         except TagError as exc:
             logger.warning("%s", exc)
-        self._drop(row)
-        self._update(row, status="done", path=str(target), error=None)
+        self._done(row)
 
     def _locate(self, row: Download) -> Path | None:
-        """The finished file in slskd's folder: same name and size, else (renamed by slskd) same size
-        and extension, written since the download started."""
+        """The finished file in slskd's folder, written since the download started: at slskd's default
+        place (remote folder / name), else anywhere with the same size and name (slskd adds "_<n>" to
+        the name when it already exists)."""
         assert row.filename
-        name = _remote_name(row.filename)
-        suffix = Path(name).suffix.lower()
-        files = [p for p in self._folders.incoming.rglob("*") if p.is_file() and p.stat().st_size == row.size]
-        named = [p for p in files if p.name == name]
-        renamed = [p for p in files if p.suffix.lower() == suffix and p.stat().st_mtime >= (row.started_at or 0) - 60]
-        found = named or renamed
-        return max(found, key=lambda p: p.stat().st_mtime) if found else None
+        parts = _remote_parts(row.filename)
+        name = Path(parts[-1])
+        since = (row.started_at or 0) - 60
+
+        def fresh(path: Path) -> os.stat_result | None:
+            st = _stat(path)
+            return st if st and st.st_size == row.size and st.st_mtime >= since else None
+
+        default = self._folders.incoming / (parts[-2] if len(parts) > 1 else "") / name.name
+        if fresh(default):
+            return default
+        found = []
+        for path in self._folders.incoming.rglob(f"{glob.escape(name.stem)}*{glob.escape(name.suffix)}"):
+            st = fresh(path)
+            if st and (path.stem == name.stem or re.fullmatch(re.escape(name.stem) + r"_\d+", path.stem)):
+                found.append((st.st_mtime, path))
+        return max(found)[1] if found else None
 
     def _give_up(self, rows: list[Download]) -> None:
         for row in rows:
             self._drop(row)
             self._update(row, status="missing", error="time limit reached")
+

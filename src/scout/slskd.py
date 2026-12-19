@@ -22,9 +22,11 @@ _FAILED_STATES = ("Errored", "Rejected", "Cancelled", "TimedOut", "Aborted")
 
 
 class SlskdError(Exception):
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, transient: bool | None = None) -> None:
         super().__init__(message)
         self.status = status
+        # Worth trying again later: slskd unreachable, busy or failing, not a refusal.
+        self.transient = (status is None or status >= 500 or status == 429) if transient is None else transient
 
 
 @dataclass(frozen=True)
@@ -120,7 +122,7 @@ class SlskdClient:
         try:
             return resp.json() if resp.content else None
         except ValueError as exc:
-            raise SlskdError(f"slskd sent invalid JSON to {method} {path}") from exc
+            raise SlskdError(f"slskd sent invalid JSON to {method} {path}", transient=False) from exc
 
     def check(self) -> None:
         """Raise SlskdError if slskd is unreachable, refuses the API key, or the key is read-only."""
@@ -163,7 +165,7 @@ class SlskdClient:
                         raise
                     self._sleep(attempt)
                 except (KeyError, TypeError) as exc:
-                    raise SlskdError("slskd did not return a search id") from exc
+                    raise SlskdError("slskd did not return a search id", transient=False) from exc
         raise AssertionError("unreachable")
 
     def _wait_complete(self, path: str, seconds: float) -> bool:
@@ -188,7 +190,7 @@ class SlskdClient:
                 self._sleep(attempt)
         enqueued = data.get("enqueued") or []
         if data.get("failed") or not enqueued or not enqueued[0].get("id"):
-            raise SlskdError("slskd did not enqueue the download")
+            raise SlskdError("slskd did not enqueue the download", transient=False)
         return str(enqueued[0]["id"])
 
     def transfer(self, username: str, transfer_id: str) -> Transfer | None:
