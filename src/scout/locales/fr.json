@@ -40,6 +40,7 @@
   "downloads.check.discoveries": "Dossier des découvertes",
   "downloads.check.jellyfin": "Bibliothèque Jellyfin",
   "downloads.check.jellyfin_unreachable": "Jellyfin n'a pas répondu ou a refusé la clé d'API.",
+  "downloads.check.too_old": "slskd est trop ancien : Scout a besoin de slskd 0.26 ou plus récent.",
   "downloads.check.ok": "OK",
   "downloads.check.slskd_missing": "renseignez l'URL et la clé d'API de slskd, puis enregistrez.",
   "downloads.check.read_only": "la clé d'API est en lecture seule : donnez-lui le rôle lecture-écriture dans slskd.",

@@ -12,7 +12,7 @@ import httpx
 from scout.i18n import t
 from scout.library import JellyfinLibrary, LibraryUnavailable
 from scout.settings import Settings
-from scout.slskd import SlskdClient, SlskdError
+from scout.slskd import SlskdClient, SlskdError, SlskdTooOld
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,8 @@ def slskd_check(http: httpx.Client, url: str, api_key: str) -> Check:
     label = t("downloads.check.slskd")
     try:
         SlskdClient(http, url, api_key).check()
+    except SlskdTooOld:
+        return label, False, t("downloads.check.too_old")
     except SlskdError as exc:
         if exc.status == 403:
             return label, False, t("downloads.check.read_only")

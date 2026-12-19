@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from scout.slskd import SlskdClient, SlskdError
+from scout.slskd import SlskdClient, SlskdError, SlskdTooOld, _version
 
 URL = "http://slskd:5030"
 API = f"{URL}/api/v0"
@@ -118,8 +118,26 @@ def test_check_reports_refused_key():
         make().check()
 
 
+def application(version="0.26.2.0"):
+    respx.get(f"{API}/application").respond(200, json={"version": {"current": version}})
+
+
+@respx.mock
+def test_check_refuses_slskd_older_than_batches():
+    application("0.25.1.0")
+    respx.get(f"{API}/searches").respond(200, json=[])
+    respx.put(url__regex=rf"{API}/searches/.+").respond(404)
+    with pytest.raises(SlskdTooOld, match="0.26"):
+        make().check()
+
+
+def test_versions_are_read_whatever_their_suffix():
+    assert _version("0.26.2.65534-abc") == (0, 26, 2) and _version("") == () and _version("0.26.0.0") >= (0, 26)
+
+
 @respx.mock
 def test_check_accepts_a_read_write_key():
+    application()
     respx.get(f"{API}/searches").respond(200, json=[])
     probe = respx.put(url__regex=rf"{API}/searches/[0-9a-f-]{{36}}").respond(404)
     make().check()
@@ -128,6 +146,7 @@ def test_check_accepts_a_read_write_key():
 
 @respx.mock
 def test_check_refuses_a_read_only_key():
+    application()
     respx.get(f"{API}/searches").respond(200, json=[])
     respx.put(url__regex=rf"{API}/searches/.+").respond(403)
     with pytest.raises(SlskdError, match="read-only"):
@@ -141,41 +160,48 @@ def test_unreachable_slskd_raises_slskd_error():
         make().check()
 
 
+def batch_reply(transfer_id="t1", failures=()):
+    return {"batch": {"id": "b", "transfers": [{"id": transfer_id}] if transfer_id else []},
+            "failures": [{"filename": "x", "message": m} for m in failures]}
+
+
 @respx.mock
-def test_enqueue_posts_the_file_to_its_user_and_returns_the_transfer_id():
-    route = respx.post(f"{API}/transfers/downloads/alice").respond(
-        201, json={"enqueued": [{"id": "t1"}], "failed": []})
-    assert make().enqueue("alice", "@@a\\x.flac", 123) == "t1"
-    assert json.loads(route.calls[0].request.read()) == [{"filename": "@@a\\x.flac", "size": 123}]
+def test_enqueue_sends_a_batch_into_its_own_folder_and_returns_the_transfer_id():
+    route = respx.post(f"{API}/transfers/downloads/batches").respond(201, json=batch_reply("t1"))
+    assert make().enqueue("a#b c", "@@a\\x.flac", 123, "scout/7-1") == "t1"
+    body = json.loads(route.calls[0].request.read())
+    assert body["username"] == "a#b c" and body["files"] == [{"filename": "@@a\\x.flac", "size": 123}]
+    assert body["options"] == {"destination": "scout/7-1"} and len(body["id"]) == 36
 
 
-@pytest.mark.parametrize("reply", [
-    {"enqueued": [], "failed": [{"filename": "x", "reason": "Skipped: Already in progress"}]},
-    {"enqueued": [], "failed": []},
-    None,
+@pytest.mark.parametrize(("status", "reply"), [
+    (200, batch_reply(None, ["Skipped: Already in progress"])),
+    (201, batch_reply(None)),
+    (200, None),
+    (404, None),  # the user is offline
 ])
 @respx.mock
-def test_enqueue_not_accepted_raises(reply):
-    respx.post(f"{API}/transfers/downloads/alice").respond(200, json=reply)
-    with pytest.raises(SlskdError):
-        make().enqueue("alice", "x", 1)
+def test_enqueue_not_accepted_raises_a_refusal(status, reply):
+    respx.post(f"{API}/transfers/downloads/batches").respond(status, json=reply)
+    with pytest.raises(SlskdError) as exc:
+        make().enqueue("alice", "x", 1, "scout/1-1")
+    assert exc.value.transient is False
 
 
 @respx.mock
 def test_enqueue_retries_while_slskd_is_busy():
-    replies = iter([httpx.Response(429), httpx.Response(201, json={"enqueued": [{"id": "t1"}]})])
-    respx.post(f"{API}/transfers/downloads/alice").mock(side_effect=lambda _r: next(replies))
-    assert make().enqueue("alice", "x", 1) == "t1"
+    replies = iter([httpx.Response(429), httpx.Response(201, json=batch_reply("t1"))])
+    respx.post(f"{API}/transfers/downloads/batches").mock(side_effect=lambda _r: next(replies))
+    assert make().enqueue("alice", "x", 1, "scout/1-1") == "t1"
 
 
 @pytest.mark.parametrize("username", ["a#b", "a/b", "100%", "a?b", "a b"])
 @respx.mock
 def test_usernames_are_one_encoded_path_segment(username):
-    route = respx.post(url__startswith=f"{API}/transfers/downloads/").respond(
-        201, json={"enqueued": [{"id": "t1"}]})
-    make().enqueue(username, "x", 1)
+    route = respx.get(url__startswith=f"{API}/transfers/downloads/").respond(200, json={"state": "InProgress"})
+    make().transfer(username, "t1")
     raw = route.calls[0].request.url.raw_path.decode()
-    assert raw.startswith("/api/v0/transfers/downloads/") and raw.count("/") == 5
+    assert raw.startswith("/api/v0/transfers/downloads/") and raw.count("/") == 6
     assert "#" not in raw and "?" not in raw
 
 

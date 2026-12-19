@@ -34,6 +34,7 @@ class FakeSlskd:
     offers: dict = field(default_factory=dict)       # search text -> files
     scripts: dict = field(default_factory=dict)      # username -> list of (state, bytes)
     enqueued: list = field(default_factory=list)
+    destinations: dict = field(default_factory=dict)  # transfer id -> (remote file, folder asked for)
     removed: list = field(default_factory=list)
     fail_search: bool = False
     search_failures: int = 0  # the next searches that fail as if slskd were down
@@ -45,19 +46,22 @@ class FakeSlskd:
             raise SlskdError("slskd down")
         return self.offers.get(text, [])
 
-    def enqueue(self, username, filename, size):
+    def enqueue(self, username, filename, size, destination):
         if self.enqueue_failures:
             self.enqueue_failures -= 1
             raise SlskdError("slskd answered 503", 503)
         self.enqueued.append((username, filename))
-        return f"t-{username}"
+        transfer_id = f"t-{username}" if len(self.enqueued) == 1 else f"t-{username}-{len(self.enqueued)}"
+        self.destinations[transfer_id] = (filename, destination)
+        return transfer_id
 
     def transfer(self, username, transfer_id):
         script = self.scripts.get(username, [("Completed, Succeeded", 100)])
         state, done = script.pop(0) if len(script) > 1 else script[0]
         if state == "Completed, Succeeded":
-            filename = next(f for u, f in self.enqueued if u == username)
-            target = self.incoming / filename.split("\\")[-2] / filename.split("\\")[-1]
+            filename, folder = self.destinations.get(transfer_id) or next(
+                (f, f.split("\\")[-2]) for u, f in self.enqueued if u == username)
+            target = self.incoming / folder / filename.split("\\")[-1]
             target.parent.mkdir(parents=True, exist_ok=True)
             if not target.exists():
                 target.write_bytes(b"x" * 100)
@@ -385,3 +389,17 @@ def test_move_across_disks_keeps_the_copy_when_slskd_folder_is_read_only(tmp_pat
     target = tmp_path / "out" / "a.flac"
     downloader_module._move(source, target)
     assert target.read_bytes() == b"audio"
+
+
+def test_each_download_lands_in_its_own_folder_which_is_removed_after_filing(conn, tmp_path):
+    add_run(conn, tracks=(("Blur", "Song 2"), ("Blur", "Song 2 ")))  # two tracks, same remote file name
+    downloader, slskd, _clock, folders, _ = make(conn, tmp_path)
+    slskd.offers["blur song 2"] = [offer("a", SONG2), offer("b", SONG2.replace("@@a", "@@b"))]
+    elsewhere = folders.incoming / "Blur" / "02 - Song 2.flac"  # same name and size, not Scout's
+    elsewhere.parent.mkdir()
+    elsewhere.write_bytes(b"x" * 100)
+
+    assert downloader.run_pass(1, pass_no=1) == {"done": 2}
+    assert sorted(folder for _file, folder in slskd.destinations.values()) == ["scout/1-1", "scout/2-1"]
+    assert elsewhere.exists() and not (folders.incoming / "scout" / "1-1").exists()
+    assert len(list(folders.discoveries.rglob("*.flac"))) == 2

@@ -44,7 +44,7 @@ _DISC_FOLDER = re.compile(r"(cd|dis[ck])\s*\d+", re.IGNORECASE)
 
 class Slskd(Protocol):
     def search(self, text: str) -> list[SlskdFile]: ...
-    def enqueue(self, username: str, filename: str, size: int) -> str: ...
+    def enqueue(self, username: str, filename: str, size: int, destination: str) -> str: ...
     def transfer(self, username: str, transfer_id: str) -> Transfer | None: ...
     def remove(self, username: str, transfer_id: str) -> None: ...
 
@@ -96,6 +96,11 @@ def _album_folder(filename: str) -> str:
     while len(folders) > 1 and _DISC_FOLDER.fullmatch(folders[-1].strip()):
         folders.pop()
     return folders[-1] if folders else "Unknown"
+
+
+def _destination(suggestion_id: int, attempt: int) -> str:
+    """The folder, relative to slskd's downloads folder, Scout asks slskd to put a file in."""
+    return f"scout/{suggestion_id}-{attempt}"
 
 
 def _move(source: Path, target: Path) -> None:
@@ -225,7 +230,9 @@ class Downloader:
         while attempts < len(files):
             file = files[attempts]
             try:
-                transfer_id = self._slskd.enqueue(file.username, file.filename, file.size)
+                transfer_id = self._slskd.enqueue(
+                    file.username, file.filename, file.size, _destination(row.suggestion_id, attempts + 1)
+                )
             except SlskdError as exc:
                 if exc.transient:
                     self._slskd_down(row, exc)  # the same file is tried again: no attempt used
@@ -326,9 +333,9 @@ class Downloader:
             logger.warning("%s", exc)
 
     def _locate(self, row: Download) -> Path | None:
-        """The finished file in slskd's folder, written since the download started: at slskd's default
-        place (remote folder / name), else anywhere with the same size and name (slskd adds "_<n>" to
-        the name when it already exists)."""
+        """The finished file in slskd's folder, written since the download started: in the folder
+        Scout asked slskd for, else (an older pass) at slskd's default place or anywhere with the same
+        size and name (slskd adds "_<n>" to the name when it already exists)."""
         assert row.filename
         parts = _remote_parts(row.filename)
         name = Path(parts[-1])
@@ -338,6 +345,11 @@ class Downloader:
             st = _stat(path)
             return st if st and st.st_size == row.size and st.st_mtime >= since else None
 
+        asked = self._folders.incoming / _destination(row.suggestion_id, row.attempts)
+        if asked.is_dir():
+            for path in sorted(asked.iterdir()):
+                if fresh(path):
+                    return path
         default = self._folders.incoming / (parts[-2] if len(parts) > 1 else "") / name.name
         if fresh(default):
             return default
