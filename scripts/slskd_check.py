@@ -14,8 +14,10 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -23,7 +25,9 @@ from dataclasses import dataclass
 LISTENBRAINZ_API = "https://api.listenbrainz.org/1"
 USER_AGENT = "scout-slskd-check/0.1"
 SEARCH_TIMEOUT_MS = 15_000
-SEARCH_WAIT_S = 25
+SEARCH_WAIT_S = 45
+STOP_WAIT_S = 15
+RESPONSE_LIMIT = 100  # la recherche se termine dès 100 réponses
 PARALLEL_SEARCHES = 3
 MIN_MP3_BITRATE = 256
 MAX_DURATION_GAP_S = 10
@@ -237,6 +241,7 @@ class Slskd:
     def __init__(self, base_url: str, api_key: str):
         self.base = base_url.rstrip("/") + "/api/v0"
         self.headers = {"X-API-Key": api_key}
+        self.start_lock = threading.Lock()  # slskd refuse (429) deux créations de recherche simultanées
 
     def check_access(self) -> None:
         """Arrête le script tout de suite si slskd est injoignable ou refuse la clé API."""
@@ -247,12 +252,13 @@ class Slskd:
 
     def search(self, text: str) -> list[dict]:
         """Lance une recherche, attend qu'elle se termine, renvoie les réponses ; l'efface toujours."""
-        search = http_json("POST", f"{self.base}/searches", self.headers,
-                           {"searchText": text, "searchTimeout": SEARCH_TIMEOUT_MS})
+        search = self.start_search(text)
         url = f"{self.base}/searches/{search['id']}"
         try:
-            if not self.wait_until_complete(url):
-                http_json("PUT", url, self.headers)  # arrête la recherche avant de l'effacer
+            if not self.wait_until_complete(url, SEARCH_WAIT_S):
+                # slskd ne livre les réponses qu'une fois la recherche finie : on l'arrête et on attend.
+                http_json("PUT", url, self.headers)
+                self.wait_until_complete(url, STOP_WAIT_S)
             return http_json("GET", f"{url}/responses", self.headers) or []
         finally:
             try:
@@ -260,9 +266,22 @@ class Slskd:
             except (OSError, ValueError):
                 pass  # une recherche oubliée ne fausse pas le bilan
 
-    def wait_until_complete(self, url: str) -> bool:
-        """Attend la fin de la recherche, au plus SEARCH_WAIT_S secondes ; dit si elle a fini."""
-        deadline = time.monotonic() + SEARCH_WAIT_S
+    def start_search(self, text: str) -> dict:
+        """Crée la recherche, une à la fois, en réessayant tant que slskd répond 429 (occupé)."""
+        with self.start_lock:
+            for attempt in range(1, 6):
+                try:
+                    return http_json("POST", f"{self.base}/searches", self.headers,
+                                     {"searchText": text, "searchTimeout": SEARCH_TIMEOUT_MS,
+                                      "responseLimit": RESPONSE_LIMIT})
+                except urllib.error.HTTPError as error:
+                    if error.code != 429 or attempt == 5:
+                        raise
+                    time.sleep(attempt)
+
+    def wait_until_complete(self, url: str, seconds: int) -> bool:
+        """Attend la fin de la recherche, au plus `seconds` secondes ; dit si elle a fini."""
+        deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             time.sleep(3)
             if (http_json("GET", url, self.headers) or {}).get("isComplete"):
