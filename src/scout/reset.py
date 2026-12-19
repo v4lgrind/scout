@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import sqlite3
 
-# Children before parents: suggestions, rejections and seeds reference runs.
+# Children before parents: downloads reference suggestions; suggestions, rejections and seeds reference runs.
 RESET_TABLES = ("downloads", "suggestions", "rejections", "seeds_used", "runs")
 
 
 def reset_recommendations(conn: sqlite3.Connection) -> dict[str, int]:
-    """Delete runs, suggestions (with their verdicts and exclusions), rejections and used seeds.
+    """Delete runs, suggestions (with their verdicts, exclusions and download states), rejections
+    and used seeds.
 
     Settings, the password, the listening history, the MusicBrainz cache and the playlist MBID
-    are kept, so the next run publishes to the same playlist. Returns the deleted row counts.
+    are kept, so the next run publishes to the same playlist. Returns the deleted row counts
+    the interface shows (download states are not counted: they follow their suggestions).
     """
     counts: dict[str, int] = {}
     with conn:

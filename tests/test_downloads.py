@@ -1,3 +1,5 @@
+import pytest
+
 from scout import downloads
 
 
@@ -36,15 +38,19 @@ def test_update_and_unfinished_keep_only_tracks_still_in_progress(conn):
         "downloading", "alice", "@@a\\Song 2.flac", 9, "t1", 1, 30)
 
 
-def test_update_refuses_unknown_columns(conn):
+def test_update_refuses_unknown_or_no_columns_and_leaves_the_row(conn):
     add_run(conn)
     downloads.queue(conn, 1, now_ts=10)
     row = downloads.unfinished(conn)[0]
-    try:
+    with pytest.raises(ValueError):
         downloads.update(conn, row.suggestion_id, now_ts=1, **{"status = 'done'; --": "x"})
-    except ValueError:
-        return
-    raise AssertionError("an unknown column must be refused")
+    with pytest.raises(ValueError):
+        downloads.update(conn, row.suggestion_id, now_ts=1)
+    assert downloads.unfinished(conn)[0] == row
+
+
+def test_update_of_a_deleted_row_says_so(conn):
+    assert downloads.update(conn, 999, now_ts=1, status="done") is False
 
 
 def test_retry_missing_puts_only_missing_tracks_back_for_a_new_pass(conn):
