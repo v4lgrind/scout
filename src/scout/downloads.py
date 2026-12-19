@@ -17,6 +17,7 @@ class Download:
     suggestion_id: int
     run_id: int
     artist: str
+    artist_mbid: str
     title: str
     recording_mbid: str
     status: str
@@ -35,7 +36,7 @@ class Download:
 
 
 _SELECT = (
-    "SELECT d.suggestion_id, s.run_id, s.artist_name AS artist, s.title, s.recording_mbid, d.status, "
+    "SELECT d.suggestion_id, s.run_id, s.artist_name AS artist, s.artist_mbid, s.title, s.recording_mbid, d.status, "
     "d.pass_no, d.attempts, d.username, d.filename, d.size, d.transfer_id, d.started_at, d.progress_at, "
     "d.bytes, d.path, d.error, d.updated_at FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id"
 )

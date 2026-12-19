@@ -16,6 +16,7 @@ dependencies = [
     "apprise",
     "argon2-cffi",
     "itsdangerous",
+    "mutagen>=1.48.1",
 ]
 
 [dependency-groups]
