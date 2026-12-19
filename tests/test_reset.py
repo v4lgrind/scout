@@ -21,6 +21,7 @@ def fill(conn):
         "VALUES (1, 1, 'new', 'S', 'C', '[]', 'known_artist')"
     )
     conn.execute("INSERT INTO seeds_used (run_id, used_at, name_norm) VALUES (1, 1, 's')")
+    conn.execute("INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (1, 'done', 1)")
     conn.commit()
     kv_set(conn, "playlist_mbid", "pl-1")
     save_settings(conn, Settings.load(conn, {}), {"listenbrainz_user": "alice"})
@@ -36,7 +37,7 @@ def test_reset_clears_recommendations_and_keeps_everything_else(conn):
     counts = reset_recommendations(conn)
 
     assert counts == {"runs": 1, "suggestions": 1, "rejections": 1, "seeds_used": 1}
-    for table in ("runs", "suggestions", "rejections", "seeds_used"):
+    for table in ("runs", "suggestions", "rejections", "seeds_used", "downloads"):
         assert count(conn, table) == 0
     for table in ("listens", "listen_artists", "mb_cache"):
         assert count(conn, table) == 1
