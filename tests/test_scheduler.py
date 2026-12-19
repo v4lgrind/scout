@@ -500,7 +500,7 @@ def test_resuming_an_older_run_leaves_the_playlist_to_the_latest(conn, monkeypat
     conn.commit()
     h = DownloadHarness(conn, monkeypatch, **SLSKD)
     h.runner.resume_downloads()
-    assert h.passes == [(1, 2, False)]
+    assert h.passes == [(1, 2, False), (2, 1, True)]  # run 2 was queued behind it
 
 
 def test_start_over_is_refused_while_a_pass_runs(conn, monkeypatch):
@@ -537,3 +537,52 @@ def test_retry_puts_missing_tracks_back_and_downloads_them(conn, monkeypatch):
     assert h.runner.retry_downloads(1) == 1
     assert h.passes == [(1, sched.RETRY_PASS, True)] and h.notes == []
     assert h.runner.retry_downloads(1) == 0  # the fake pass left it pending: nothing missing now
+
+
+def test_restart_resumes_runs_that_were_waiting_behind_the_interrupted_pass(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    add_suggestions(conn, 2)
+    for run_id in (1, 2):
+        sched.downloads.queue(conn, run_id, now_ts=0)
+    conn.execute("INSERT INTO kv (key, value) VALUES ('download_pass', '{\"run_id\": 1, \"pass_no\": 1, \"started_at\": 5}')")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    assert h.runner.resume_downloads() is True
+    assert h.passes == [(1, 1, False), (2, 1, True)]
+
+
+def test_night_pass_skips_runs_already_superseded(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    sched.downloads.queue(conn, 1, now_ts=0)
+    conn.execute("UPDATE downloads SET status = 'missing'")
+    conn.execute("UPDATE suggestions SET verdict = 'void', verdict_signal = 'superseded'")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    h.runner.night_downloads()
+    assert h.passes == []
+
+
+def test_a_queued_pass_really_waits_for_the_running_one(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    threads = []
+    h.runner._spawn = lambda fn: threads.append(threading.Thread(target=fn)) or threads[-1].start()
+    with h.runner.download_lock:
+        h.runner.start_download(1, notify_url=None)
+        threads[0].join(timeout=0.2)
+        assert threads[0].is_alive() and h.passes == []
+    threads[0].join(timeout=5)
+    assert h.passes == [(1, 1, True)]
+
+
+def test_housekeeping_waits_for_a_download_pass(conn, monkeypatch):
+    h = DownloadHarness(conn, monkeypatch, HOUSEKEEPING_MODE="dry_run", **SLSKD)
+    ran = []
+    monkeypatch.setattr(h.runner, "_housekeeping", lambda settings: ran.append(1))
+    with h.runner.download_lock:
+        thread = threading.Thread(target=h.runner.housekeeping)
+        thread.start()
+        thread.join(timeout=0.2)
+        assert thread.is_alive() and ran == []
+    thread.join(timeout=5)
+    assert ran == [1]

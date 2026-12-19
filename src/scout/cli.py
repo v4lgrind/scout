@@ -73,6 +73,8 @@ def _serve(conn: sqlite3.Connection, host: str, port: int) -> int:
     # Started even before setup: an unconfigured scheduled attempt fails and notifies.
     scheduler = build_scheduler(runner, load())
     scheduler.start()
+    if "JELLYFIN_EXPLO_PATH" in os.environ and "DISCOVERIES_PATH" not in os.environ:
+        logger.warning("JELLYFIN_EXPLO_PATH is no longer read: rename it DISCOVERIES_PATH")
     runner.resume_downloads()
     try:
         uvicorn.run(create_app(conn, runner, os.environ, scheduler=scheduler), host=host, port=port)

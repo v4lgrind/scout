@@ -49,8 +49,9 @@ def evaluate_verdicts(
     incomplete), expired suggestions stay pending instead of becoming failure/void."""
     counts = {"success": 0, "failure": 0, "void": 0}
     rows = conn.execute(
-        "SELECT id, category, artist_name, artist_mbid, title, recording_mbid, "
-        f"published_at, seen_at, liked_at FROM suggestions WHERE {_PENDING_PUBLISHED}"
+        "SELECT id, category, artist_name, artist_mbid, title, recording_mbid, published_at, seen_at, liked_at, "
+        "(SELECT status FROM downloads WHERE suggestion_id = suggestions.id) AS download_status "
+        f"FROM suggestions WHERE {_PENDING_PUBLISHED}"
     ).fetchall()
     for r in rows:
         start = r["published_at"]
@@ -68,7 +69,8 @@ def evaluate_verdicts(
         elif listens >= needed:
             result = ("success", "relisten")
         elif now_ts >= end and allow_timeouts:
-            if library_configured and r["seen_at"] is None:
+            never_arrived = r["download_status"] == "missing" and r["seen_at"] is None
+            if never_arrived or (library_configured and r["seen_at"] is None):
                 result = ("void", "never_downloaded")
             else:
                 result = ("failure", "timeout")

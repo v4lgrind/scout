@@ -240,16 +240,19 @@ class Runner:
             deps = self._deps_factory()
             try:
                 interrupted = download_job.resumable(deps)
+                # Runs queued behind the interrupted pass were waiting for the lock: resume them too.
+                waiting = downloads.unfinished_passes(deps.conn)
             finally:
                 self._close(deps)
         except Exception:
             logger.exception("Could not check for an interrupted download pass")
             return False
-        if interrupted is None:
-            return False
-        run_id, pass_no = interrupted
-        self._spawn(lambda: self._download_pass(run_id, pass_no))
-        return True
+        passes = ([interrupted] if interrupted else []) + [
+            p for p in waiting if not interrupted or p[0] != interrupted[0]
+        ]
+        for run_id, pass_no in passes:
+            self._spawn(lambda run_id=run_id, pass_no=pass_no: self._download_pass(run_id, pass_no))
+        return bool(passes)
 
     def _download_pass(
         self, run_id: int, pass_no: int, notify_url: str | None = None, iso_week: str | None = None
@@ -357,7 +360,8 @@ class Runner:
         if result is not None and result.status == "success":
             url = f"{PLAYLIST_URL}{result.playlist_mbid}"
             downloading = self.start_download(result.run_id, notify_url=url)
-            if result.recreated and not downloading:  # the download notification has the new link
+            if result.recreated and not (downloading and settings.get("notify_on_success")):
+                # Otherwise the download notification carries the new link.
                 self._notify(settings, notify.Notification(
                     "playlist_recreated", "Discovery playlist recreated",
                     f"The old one was deleted on ListenBrainz: {url}", url, result.tracks, iso_week,
