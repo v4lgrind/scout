@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -12,6 +13,8 @@ from scout.i18n import t
 from scout.library import JellyfinLibrary, LibraryUnavailable
 from scout.settings import Settings
 from scout.slskd import SlskdClient, SlskdError
+
+logger = logging.getLogger(__name__)
 
 Check = tuple[str, bool, str]  # label, passed, detail
 
@@ -26,7 +29,8 @@ def slskd_check(http: httpx.Client, url: str, api_key: str) -> Check:
             return label, False, t("downloads.check.read_only")
         if exc.status == 401:
             return label, False, t("downloads.check.bad_key")
-        return label, False, t("downloads.check.unreachable", error=str(exc))
+        logger.info("slskd check failed: %s", exc)
+        return label, False, t("downloads.check.unreachable")
     return label, True, t("downloads.check.ok")
 
 
@@ -48,9 +52,15 @@ def _jellyfin_library(settings: Settings, http: httpx.Client) -> Check:
     library = JellyfinLibrary(http, str(settings.get("jellyfin_url")), str(settings.get("jellyfin_api_key")),
                               str(settings.get("jellyfin_user")), wanted)
     try:
-        locations = [loc.rstrip("/") for folder in library.virtual_folders() for loc in folder.get("Locations", [])]
+        folders = library.virtual_folders()
     except LibraryUnavailable as exc:
-        return label, False, t("downloads.check.unreachable", error=str(exc))
+        logger.info("Jellyfin check failed: %s", exc)
+        return label, False, t("downloads.check.jellyfin_unreachable")
+    locations = [
+        str(loc).rstrip("/")
+        for folder in folders if isinstance(folder, dict)
+        for loc in folder.get("Locations") or []
+    ]
     if wanted not in locations:
         return label, False, t("downloads.check.no_library", path=str(settings.get("discoveries_path")))
     return label, True, t("downloads.check.ok")

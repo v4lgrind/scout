@@ -84,7 +84,8 @@ class JellyfinLibrary:
 
     def virtual_folders(self) -> list[dict[str, Any]]:
         """Jellyfin's libraries, each with its folder ``Locations``."""
-        return list(self._get("/Library/VirtualFolders") or [])
+        found = self._get("/Library/VirtualFolders")
+        return found if isinstance(found, list) else []
 
     def refresh(self) -> None:
         """Ask Jellyfin to scan its libraries (it returns at once and scans in the background)."""
