@@ -469,21 +469,45 @@ def test_night_pass_retries_missing_tracks_once_and_only_the_latest_run_updates_
 
 def test_restart_resumes_the_interrupted_pass_without_requeueing(conn, monkeypatch):
     add_suggestions(conn, 1)
+    sched.downloads.queue(conn, 1, now_ts=0)
+    conn.execute("DELETE FROM downloads WHERE suggestion_id = 2")  # one track only was queued
     conn.execute("INSERT INTO kv (key, value) VALUES ('download_pass', '{\"run_id\": 1, \"pass_no\": 2, \"started_at\": 5}')")
     conn.commit()
     h = DownloadHarness(conn, monkeypatch, **SLSKD)
     assert h.runner.resume_downloads() is True
     assert h.passes == [(1, 2, True)]
-    assert conn.execute("SELECT count(*) FROM downloads").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM downloads").fetchone()[0] == 1
 
 
-def test_a_pass_already_running_is_not_started_twice(conn, monkeypatch):
+def test_run_published_during_a_pass_is_queued_and_waits_for_it(conn, monkeypatch):
     add_suggestions(conn, 1)
     h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    waiting = []
+    h.runner._spawn = waiting.append
     with h.runner.download_lock:
-        h.runner.start_download(1, notify_url="u")
-        h.runner.night_downloads()
-    assert h.passes == [] and h.notes == []
+        assert h.runner.start_download(1, notify_url="u") is True
+    assert conn.execute("SELECT count(*) FROM downloads").fetchone()[0] == 2  # queued at once
+    waiting[0]()
+    assert h.passes == [(1, 1, True)] and len(h.notes) == 1
+
+
+def test_resuming_an_older_run_leaves_the_playlist_to_the_latest(conn, monkeypatch):
+    add_suggestions(conn, 1)
+    add_suggestions(conn, 2)
+    for run_id in (1, 2):
+        sched.downloads.queue(conn, run_id, now_ts=0)
+    conn.execute("INSERT INTO kv (key, value) VALUES ('download_pass', '{\"run_id\": 1, \"pass_no\": 2, \"started_at\": 5}')")
+    conn.commit()
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    h.runner.resume_downloads()
+    assert h.passes == [(1, 2, False)]
+
+
+def test_start_over_is_refused_while_a_pass_runs(conn, monkeypatch):
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    with h.runner.download_lock:
+        assert h.runner.reset(delete_files=False) is None
+    assert h.runner.reset(delete_files=False) is not None
 
 
 def test_crashing_download_is_logged_not_raised(conn, monkeypatch):
@@ -495,5 +519,9 @@ def test_crashing_download_is_logged_not_raised(conn, monkeypatch):
 
     h.runner._download = boom
     h.runner.start_download(1, notify_url="u")
-    h.runner.night_downloads()
     assert not h.runner.download_lock.locked() and h.notes == []
+    # Its tracks are missing, so the night pass retries them.
+    assert {r[0] for r in conn.execute("SELECT status FROM downloads")} == {"missing"}
+    assert sched.downloads.runs_with_missing(conn, pass_no=1) == [1]
+    h.runner.night_downloads()
+    assert not h.runner.download_lock.locked()

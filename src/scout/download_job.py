@@ -77,6 +77,7 @@ def _publish_to_jellyfin(library: JellyfinLibrary, paths: list[str], sleep: Call
         library.refresh()
         waited = 0.0
         while True:
+            # shortcut: lists the whole library each time; filter by folder if libraries get huge.
             by_path = {t.path: t.item_id for t in library.tracks()}
             found = [by_path[p] for p in paths if p in by_path]
             if len(found) == len(paths) or waited >= INDEX_WAIT_S:

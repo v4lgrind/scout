@@ -36,7 +36,7 @@ MAX_PASS_S = 2 * 3600
 STALL_S = 15 * 60
 POLL_S = 60
 FIND_GRACE_S = 5 * 60  # slskd may still be moving a finished file out of its incomplete folder
-SLSKD_RETRIES = 3  # slskd unreachable this many times in a row: the track is missing for this pass
+SLSKD_RETRIES = 10  # slskd unreachable this many times in a row (about 10 min): missing for this pass
 MAX_NAME_BYTES = 200  # ext4 allows 255 bytes per name
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 _DISC_FOLDER = re.compile(r"(cd|dis[ck])\s*\d+", re.IGNORECASE)
@@ -114,7 +114,10 @@ def _move(source: Path, target: Path) -> None:
     except OSError:
         part.unlink(missing_ok=True)
         raise
-    source.unlink()
+    try:
+        source.unlink()
+    except OSError as exc:  # filed all the same; slskd's folder may be read-only for Scout
+        logger.warning("Filed %s but could not remove it from slskd's folder: %s", target.name, exc)
 
 
 def _stat(path: Path) -> os.stat_result | None:
@@ -244,7 +247,8 @@ class Downloader:
     def _follow(self, row: Download) -> None:
         """Check a running download: finished, failed, stalled or progressing."""
         assert row.username and row.transfer_id
-        if row.path and Path(row.path).exists():  # filed before a restart
+        if row.path and Path(row.path).exists():  # filed before a restart, maybe not tagged yet
+            self._tag_file(row, Path(row.path))
             self._done(row)
             return
         try:
@@ -310,12 +314,16 @@ class Downloader:
                 source.parent.rmdir()  # only when empty
             except OSError:
                 pass
+        self._tag_file(row, target)
+        self._done(row)
+
+    def _tag_file(self, row: Download, path: Path) -> None:
+        info = self._info.get(row.recording_mbid)
         try:
-            self._tag(target, artist=row.artist, title=row.title, album=info.album if info else None,
+            self._tag(path, artist=row.artist, title=row.title, album=info.album if info else None,
                       recording_mbid=row.recording_mbid, artist_mbid=row.artist_mbid)
         except TagError as exc:
             logger.warning("%s", exc)
-        self._done(row)
 
     def _locate(self, row: Download) -> Path | None:
         """The finished file in slskd's folder, written since the download started: at slskd's default

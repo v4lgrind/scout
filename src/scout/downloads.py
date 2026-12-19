@@ -97,6 +97,24 @@ def runs_with_missing(conn: sqlite3.Connection, pass_no: int) -> list[int]:
     return [r[0] for r in rows]
 
 
+def latest_run(conn: sqlite3.Connection) -> int | None:
+    """The newest run with downloads: the one the Jellyfin playlist shows."""
+    return conn.execute(
+        "SELECT max(s.run_id) FROM downloads d JOIN suggestions s ON s.id = d.suggestion_id"
+    ).fetchone()[0]
+
+
+def give_up(conn: sqlite3.Connection, run_id: int, error: str, now_ts: int) -> None:
+    """Mark the run's unfinished tracks missing (a crashed pass) and forget the pass."""
+    conn.execute(
+        "UPDATE downloads SET status = 'missing', error = ?, updated_at = ? WHERE status IN ('pending', 'downloading') "
+        "AND suggestion_id IN (SELECT id FROM suggestions WHERE run_id = ?)",
+        (error, now_ts, run_id),
+    )
+    conn.execute("DELETE FROM kv WHERE key = 'download_pass'")
+    conn.commit()
+
+
 def done_paths(conn: sqlite3.Connection, run_id: int) -> list[str]:
     """Where the run's downloaded tracks were filed, in playlist order."""
     rows = conn.execute(
