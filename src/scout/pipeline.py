@@ -32,7 +32,7 @@ from .learning import (
     success_artists,
     update_observations,
 )
-from .library import JellyfinLibrary, LibrarySource, in_explo
+from .library import JellyfinLibrary, LibrarySource, in_discoveries
 from .listenbrainz import ListenBrainzClient, ListenBrainzUnavailable
 from .llm import LLMClient
 from .mbcache import MBCache
@@ -113,7 +113,7 @@ def build_deps(
             str(settings.get("jellyfin_url")),
             str(settings.get("jellyfin_api_key")),
             str(settings.get("jellyfin_user")),
-            str(settings.get("jellyfin_explo_path")),
+            str(settings.get("discoveries_path")),
         )
     api_key = settings.get("llm_api_key")
     cache = MBCache(conn)
@@ -189,7 +189,7 @@ def _sync(deps: Deps, warnings: list[str]) -> None:
 
 
 def _learn(deps: Deps, now_ts: int, warnings: list[str]) -> list[LibTrack]:
-    """Update verdicts; return the library tracks outside Explo's folder (empty without library)."""
+    """Update verdicts; return the library tracks outside the discoveries folder (empty without library)."""
     # History not synced this run: missing listens must not turn into timeout verdicts.
     allow_timeouts = LB_DOWN_WARNING not in warnings
     if deps.library is None:
@@ -201,9 +201,9 @@ def _learn(deps: Deps, now_ts: int, warnings: list[str]) -> list[LibTrack]:
         logger.warning("%s: %s", LIBRARY_DOWN_WARNING, exc)
         warnings.append(LIBRARY_DOWN_WARNING)
         return []
-    update_observations(deps.conn, tracks, deps.library.explo_path, now_ts)
+    update_observations(deps.conn, tracks, deps.library.discoveries_path, now_ts)
     evaluate_verdicts(deps.conn, now_ts, library_configured=True, allow_timeouts=allow_timeouts)
-    return [t for t in tracks if not in_explo(t, deps.library.explo_path)]
+    return [t for t in tracks if not in_discoveries(t, deps.library.discoveries_path)]
 
 
 def _known(conn: sqlite3.Connection, library: list[LibTrack]) -> tuple[KnownSets, set[tuple[str, str]]]:

@@ -36,7 +36,7 @@ def fav(path: Path, item_id="old") -> LibTrack:
 
 class FakeManagedLibrary:
     def __init__(self, tracks, after_refresh=None, fail=False):
-        self.explo_path = ""
+        self.discoveries_path = ""
         self._tracks = tracks
         self._after = after_refresh
         self.fail = fail

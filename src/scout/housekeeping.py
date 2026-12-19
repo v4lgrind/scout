@@ -233,7 +233,7 @@ def wipe(conn: sqlite3.Connection, library: ManagedLibrary, root: Path, now: flo
 
 
 def configured_root(settings: Settings) -> Path:
-    return Path(str(settings.get("jellyfin_explo_path") or "/"))
+    return Path(str(settings.get("discoveries_path") or "/"))
 
 
 def run_configured(

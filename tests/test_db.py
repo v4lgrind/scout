@@ -61,3 +61,15 @@ def test_migration_runs_once(tmp_path):
     migrate(c)
     assert c.execute("SELECT name_norm FROM listen_artists WHERE listen_id = 1").fetchone()[0] == "manual"
     c.close()
+
+
+def test_migration_renames_the_discoveries_setting_and_drops_explo_ones(tmp_path):
+    c = connect(tmp_path / "v1.db")
+    migrate(c)
+    c.execute("PRAGMA user_version = 1")
+    c.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", [
+        ("jellyfin_explo_path", "/media/discoveries/"), ("explo_fetch_day", "mon"), ("explo_fetch_time", "04:00")])
+    c.commit()
+    migrate(c)
+    assert dict(c.execute("SELECT key, value FROM settings").fetchall()) == {"discoveries_path": "/media/discoveries/"}
+    c.close()

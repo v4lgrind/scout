@@ -52,7 +52,7 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef("jellyfin_url", "JELLYFIN_URL", None, group="jellyfin"),
     FieldDef("jellyfin_api_key", "JELLYFIN_API_KEY", None, secret=True, group="jellyfin"),
     FieldDef("jellyfin_user", "JELLYFIN_USER", None, group="jellyfin"),
-    FieldDef("jellyfin_explo_path", "JELLYFIN_EXPLO_PATH", "/music/explo/", group="jellyfin"),
+    FieldDef("discoveries_path", "DISCOVERIES_PATH", "/discoveries/", group="jellyfin"),
     FieldDef("slskd_url", "SLSKD_URL", None, group="slskd"),
     FieldDef("slskd_api_key", "SLSKD_API_KEY", None, secret=True, group="slskd"),
     FieldDef("slskd_downloads_path", "SLSKD_DOWNLOADS_PATH", "/slskd-downloads/", group="slskd"),
@@ -71,8 +71,6 @@ FIELDS: tuple[FieldDef, ...] = (
     FieldDef(
         "retry_interval_minutes", "RETRY_INTERVAL_MINUTES", "60", kind="int", group="schedule"
     ),
-    FieldDef("explo_fetch_day", "EXPLO_FETCH_DAY", "mon", kind="day", group="schedule"),
-    FieldDef("explo_fetch_time", "EXPLO_FETCH_TIME", "04:00", kind="time", group="schedule"),
     FieldDef("playlist_title", "PLAYLIST_TITLE", "Weekly Discovery", group="playlist"),
     FieldDef("new_tracks", "NEW_TRACKS", "40", kind="int", bounds=(0, 100), group="playlist"),
     FieldDef("known_tracks", "KNOWN_TRACKS", "10", kind="int", bounds=(0, 50), group="playlist"),

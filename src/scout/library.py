@@ -14,7 +14,7 @@ class LibraryUnavailable(Exception):
 
 
 class LibrarySource(Protocol):
-    explo_path: str
+    discoveries_path: str
 
     def tracks(self) -> list[LibTrack]: ...
 
@@ -40,13 +40,13 @@ class JellyfinLibrary:
         url: str,
         api_key: str,
         user_name: str,
-        explo_path: str,
+        discoveries_path: str,
     ) -> None:
         self._http = http
         self._base = url.rstrip("/")
         self._headers = {"Authorization": f'MediaBrowser Token="{api_key}"'}
         self._user_name = user_name
-        self.explo_path = explo_path
+        self.discoveries_path = discoveries_path
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         try:
@@ -129,7 +129,7 @@ def track_matches(
     return wanted != "" and any(norm_name(a) == wanted for a in lib.artists)
 
 
-def in_explo(lib: LibTrack, explo_path: str) -> bool:
-    """Whether the track is inside the Explo folder (a whole folder, not a name prefix)."""
-    folder = explo_path.rstrip("/") + "/"
+def in_discoveries(lib: LibTrack, discoveries_path: str) -> bool:
+    """Whether the track is inside the discoveries folder (a whole folder, not a name prefix)."""
+    folder = discoveries_path.rstrip("/") + "/"
     return lib.path.startswith(folder)

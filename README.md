@@ -101,7 +101,7 @@ Keep discoveries out of your main music library, so they do not mix with your al
 
 1. Point Explo's downloads at a folder of their own, outside your music library, for example `/srv/discoveries` (not `/srv/music/discoveries`).
 2. In Jellyfin, add it as a separate music library, for example "Discoveries", and set Explo's `LIBRARY_NAME` to that library.
-3. Set `JELLYFIN_EXPLO_PATH` to that folder **as Jellyfin sees it** (its path inside the Jellyfin container), for example `/discoveries/`.
+3. Set `DISCOVERIES_PATH` to that folder **as Jellyfin sees it** (its path inside the Jellyfin container), for example `/discoveries/`.
 4. Mount that folder in Scout too, **at the same path as in Jellyfin**, if you want Scout's housekeeping (below).
 
 Do not move your existing music to reorganise it: Jellyfin treats moved files as new items and loses their play counts and favorites.
@@ -165,8 +165,6 @@ Settings can be set in the web UI (Settings, in five tabs) or with environment v
 | `SCHEDULE_DAY` | `sun` | Weekday of the weekly run. |
 | `SCHEDULE_TIME` | `21:00` | Time of the weekly run (HH:MM). |
 | `TZ` | `Europe/Paris` | Time zone for the schedule. |
-| `EXPLO_FETCH_DAY` | `mon` | Weekday of Explo's refresh job; tracks not yet fetched by then count as replaceable. |
-| `EXPLO_FETCH_TIME` | `04:00` | Time of Explo's refresh job (HH:MM). |
 | `AUTH_DISABLED` | `false` | Disable the web login (only behind a trusted reverse proxy). |
 | `AUTH_USERNAME` | `admin` | Web UI username. |
 | `AUTH_PASSWORD` | - | Web UI password. Environment only, cannot be set from the UI. **Secret.** |
@@ -191,7 +189,10 @@ Settings can be set in the web UI (Settings, in five tabs) or with environment v
 | `JELLYFIN_URL` | - | Jellyfin base URL (optional; enables favorites as a like signal). |
 | `JELLYFIN_API_KEY` | - | Jellyfin API key. **Secret.** |
 | `JELLYFIN_USER` | - | Jellyfin user whose favorites are read. |
-| `JELLYFIN_EXPLO_PATH` | `/music/explo/` | Discoveries folder where Explo downloads land, as Jellyfin sees it (see [Recommended layout](#recommended-layout)). |
+| `DISCOVERIES_PATH` | `/discoveries/` | Discoveries folder where Scout files its downloads, at the same path in Jellyfin and in Scout (see [Recommended layout](#recommended-layout)). |
+| `SLSKD_URL` | - | URL of your slskd, for example `http://slskd:5030`. |
+| `SLSKD_API_KEY` | - | slskd API key with the read-write role. **Secret.** |
+| `SLSKD_DOWNLOADS_PATH` | `/slskd-downloads/` | slskd's downloads folder, as mounted in Scout. |
 | `HOUSEKEEPING_MODE` | `off` | `off`, `dry_run` (only list what would change) or `on`. See [Housekeeping](#housekeeping). |
 | `HOUSEKEEPING_DAYS` | `30` | Delete downloads that are not favorites after this many days. |
 | `KEEP_DESTINATION` | - | Folder favorites are moved to (same path in Scout and Jellyfin). Empty keeps them in place. |

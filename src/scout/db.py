@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .normalize import norm_name, norm_title
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -25,6 +25,10 @@ def migrate(conn: sqlite3.Connection) -> None:
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version < 1:
         _renormalize(conn)
+    if version < 2:
+        # v2: Scout downloads the tracks itself; Explo's settings are gone.
+        conn.execute("UPDATE OR IGNORE settings SET key = 'discoveries_path' WHERE key = 'jellyfin_explo_path'")
+        conn.execute("DELETE FROM settings WHERE key IN ('jellyfin_explo_path', 'explo_fetch_day', 'explo_fetch_time')")
     if version < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
