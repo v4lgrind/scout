@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from scout import downloads
-from scout.db import kv_get
+from scout.db import connect, kv_get
 from scout.downloader import PASS_KEY, Downloader, Folders
 from scout.housekeeping import configured_root
 from scout.library import JellyfinLibrary, LibraryUnavailable
@@ -49,13 +50,25 @@ def run(
     downloader: Downloader | None = None,
 ) -> JobResult:
     """Download the run's queued tracks, then put the downloaded ones in the Jellyfin playlist."""
-    downloader = downloader or Downloader(deps.conn, slskd_client(deps), deps.lb, folders(deps), sleep=sleep)
-    counts = downloader.run_pass(run_id, pass_no)
-    done_paths = downloads.done_paths(deps.conn, run_id)
+    conn = _own_connection(deps.conn)
+    try:
+        downloader = downloader or Downloader(conn, slskd_client(deps), deps.lb, folders(deps), sleep=sleep)
+        counts = downloader.run_pass(run_id, pass_no)
+        done_paths = downloads.done_paths(conn, run_id)
+    finally:
+        if conn is not deps.conn:
+            conn.close()
     in_jellyfin = None
     if update_playlist and isinstance(deps.library, JellyfinLibrary) and done_paths:
         in_jellyfin = _publish_to_jellyfin(deps.library, done_paths, sleep)
     return JobResult(counts.get("done", 0), sum(counts.values()), in_jellyfin)
+
+
+def _own_connection(shared: sqlite3.Connection) -> sqlite3.Connection:
+    """A connection of the job's own for the database file: a 2 h pass then never commits halfway
+    through a web request's transaction (in-memory databases, in tests, are shared)."""
+    path = shared.execute("PRAGMA database_list").fetchone()["file"]
+    return connect(path) if path else shared
 
 
 def _publish_to_jellyfin(library: JellyfinLibrary, paths: list[str], sleep: Callable[[float], None]) -> int | None:

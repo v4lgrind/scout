@@ -62,3 +62,33 @@ def test_not_audio_raises_tag_error(tmp_path):
     path.write_bytes(b"not audio")
     with pytest.raises(TagError):
         write_tags(path, **TAGS)
+
+
+def test_cover_is_kept_and_ids_of_another_release_are_dropped(tmp_path):
+    from mutagen.flac import FLAC, Picture
+
+    path = minimal_flac(tmp_path / "a.flac")
+    audio = FLAC(path)
+    cover = Picture()
+    cover.type, cover.mime, cover.data = 3, "image/jpeg", b"jpeg"
+    audio.add_picture(cover)
+    audio["musicbrainz_albumid"] = "other-release"
+    audio["musicbrainz_releasetrackid"] = "other-track"
+    audio.save()
+
+    write_tags(path, **TAGS)
+
+    audio = FLAC(path)
+    assert [p.data for p in audio.pictures] == [b"jpeg"]
+    assert "musicbrainz_albumid" not in audio and "musicbrainz_releasetrackid" not in audio
+
+
+def test_a_broken_file_raises_tag_error_whatever_mutagen_raises(tmp_path, monkeypatch):
+    import struct as struct_module
+
+    def broken(*args, **kwargs):
+        raise struct_module.error("unpack requires a buffer")
+
+    monkeypatch.setattr(mutagen, "File", broken)
+    with pytest.raises(TagError):
+        write_tags(minimal_flac(tmp_path / "a.flac"), **TAGS)

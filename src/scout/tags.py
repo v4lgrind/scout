@@ -11,6 +11,9 @@ class TagError(Exception):
     pass
 
 
+_OTHER_RELEASE = ("musicbrainz_albumid", "musicbrainz_albumartistid", "musicbrainz_releasetrackid")
+
+
 def write_tags(
     path: Path, artist: str, title: str, album: str | None, recording_mbid: str, artist_mbid: str
 ) -> None:
@@ -25,9 +28,12 @@ def write_tags(
         audio["title"] = title
         if album:
             audio["album"] = album
+            for stale in _OTHER_RELEASE:  # they would name the release the file came from
+                if stale in audio:
+                    del audio[stale]
         audio["musicbrainz_trackid"] = recording_mbid  # Picard's name for the recording MBID
         if artist_mbid:
             audio["musicbrainz_artistid"] = artist_mbid
         audio.save()
-    except mutagen.MutagenError as exc:
+    except Exception as exc:  # files come from strangers: a broken one must not stop the pass
         raise TagError(f"could not tag {path.name}: {exc}") from exc
