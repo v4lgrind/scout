@@ -147,6 +147,8 @@ a:hover { color: var(--action); }
 .site-header nav a:hover { color: var(--ink); }
 
 main { max-width: 44rem; margin: 0 auto; padding: 0.5rem 1rem 4rem; }
+.site-footer { max-width: 44rem; margin: 0 auto; padding: 0 1rem 2rem; font-size: var(--fs-sm); }
+.site-footer a { color: var(--ink-2); }
 
 .stack { display: flex; flex-direction: column; gap: 1.25rem; }
 .summary { margin: -0.25rem 0 1.25rem; color: var(--ink-2); }

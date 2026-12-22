@@ -603,3 +603,18 @@ def test_download_error_is_escaped_in_the_page(conn):
     conn.commit()
     page = logged_in_client(conn).get(f"/runs/{run_id}/tracks").text
     assert "<b>" not in page and "&lt;b&gt;" in page
+
+
+def test_the_version_is_shown_with_its_release_notes_but_not_before_login(conn):
+    from scout import REPO_URL, __version__
+
+    client = logged_in_client(conn)
+    for path in ("/", "/settings"):
+        assert f'<a href="{REPO_URL}/releases/tag/v{__version__}" rel="noopener">Scout {__version__}</a>' in client.get(path).text
+    assert __version__ not in client_for(conn).get("/login").text
+
+
+def test_the_version_is_not_shown_by_the_wizard(conn):
+    from scout import __version__
+
+    assert __version__ not in client_for(conn).get("/setup").text

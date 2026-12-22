@@ -9,7 +9,7 @@ from fastapi import Request
 from fastapi.templating import Jinja2Templates
 from starlette.responses import Response
 
-from .. import DISPLAY_NAME
+from .. import DISPLAY_NAME, REPO_URL, __version__
 from ..db import kv_get
 from ..i18n import current_language, has_t, t
 from ..settings import Settings
@@ -25,6 +25,8 @@ templates.env.globals["t"] = t
 templates.env.globals["lang"] = current_language
 templates.env.globals["has_t"] = has_t
 templates.env.globals["app_name"] = DISPLAY_NAME
+templates.env.globals["version"] = __version__
+templates.env.globals["repo_url"] = REPO_URL
 
 
 def load_settings(request: Request) -> Settings:
