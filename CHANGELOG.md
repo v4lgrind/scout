@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Downloaded files also get the album artist, the year, the MusicBrainz release ids and, when they have
+  none, the album cover (from the Cover Art Archive). Jellyfin no longer has to find them on MusicBrainz,
+  which is often busy. Files already downloaded are completed once, at the first start.
+
 ## [0.1.2] - 2026-12-22
 
 ### Changed

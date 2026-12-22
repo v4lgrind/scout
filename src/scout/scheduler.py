@@ -254,6 +254,24 @@ class Runner:
             self._spawn(lambda run_id=run_id, pass_no=pass_no: self._download_pass(run_id, pass_no))
         return bool(passes)
 
+    def complete_tags(self) -> None:
+        """In the background: finish the tags of files an older version downloaded. Never raises."""
+
+        def work() -> None:
+            with self.download_lock:
+                try:
+                    deps = self._deps_factory()
+                    try:
+                        count = download_job.complete_tags(deps)
+                    finally:
+                        self._close(deps)
+                    if count:
+                        logger.info("Completed the tags of %d downloaded files", count)
+                except Exception:
+                    logger.warning("Could not complete the tags of older downloads", exc_info=True)
+
+        self._spawn(work)
+
     def _download_pass(
         self, run_id: int, pass_no: int, notify_url: str | None = None, iso_week: str | None = None
     ) -> None:

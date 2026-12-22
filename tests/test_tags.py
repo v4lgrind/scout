@@ -92,3 +92,36 @@ def test_a_broken_file_raises_tag_error_whatever_mutagen_raises(tmp_path, monkey
     monkeypatch.setattr(mutagen, "File", broken)
     with pytest.raises(TagError):
         write_tags(minimal_flac(tmp_path / "a.flac"), **TAGS)
+
+
+RELEASE = {"album_artist": "Blur", "year": 1997, "release_mbid": "rel-1", "release_group_mbid": "rg-1"}
+JPEG = b"\xff\xd8\xff cover"
+
+
+@pytest.mark.parametrize("make", [minimal_flac, minimal_mp3])
+def test_release_tags_and_cover_are_written(tmp_path, make):
+    from mutagen.flac import FLAC
+    from mutagen.id3 import ID3
+
+    path = make(tmp_path / ("a.flac" if make is minimal_flac else "a.mp3"))
+    write_tags(path, **TAGS, **RELEASE, cover=lambda: JPEG)
+
+    tags = mutagen.File(path, easy=True)
+    assert tags["albumartist"] == ["Blur"] and tags["date"] == ["1997"]
+    assert tags["musicbrainz_albumid"] == ["rel-1"] and tags["musicbrainz_releasegroupid"] == ["rg-1"]
+    if make is minimal_flac:
+        (picture,) = FLAC(path).pictures
+    else:
+        (picture,) = ID3(path).getall("APIC")
+    assert (picture.type, picture.mime, picture.data) == (3, "image/jpeg", JPEG)
+
+    # Tagged again (a restart): the cover is there, nothing is fetched or added twice.
+    write_tags(path, **TAGS, **RELEASE, cover=lambda: pytest.fail("fetched again"))
+
+
+def test_no_cover_found_leaves_the_file_without_one(tmp_path):
+    from mutagen.flac import FLAC
+
+    path = minimal_flac(tmp_path / "a.flac")
+    write_tags(path, **TAGS, **RELEASE, cover=lambda: None)
+    assert FLAC(path).pictures == [] and FLAC(path)["date"] == ["1997"]

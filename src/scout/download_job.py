@@ -10,12 +10,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 from scout import downloads
-from scout.db import connect, kv_get
-from scout.downloader import PASS_KEY, Downloader, Folders
+from scout.db import connect, kv_get, kv_set
+from scout.downloader import PASS_KEY, Downloader, Folders, tag_file
 from scout.housekeeping import configured_root
 from scout.library import JellyfinLibrary, LibraryUnavailable
-from scout.pipeline import Deps
+from scout.pipeline import USER_AGENT, Deps
 from scout.slskd import SlskdClient
 
 logger = logging.getLogger(__name__)
@@ -23,6 +25,8 @@ logger = logging.getLogger(__name__)
 PLAYLIST_NAME = "Scout"
 INDEX_WAIT_S = 10 * 60  # Jellyfin scans in the background: wait this long for the new files
 INDEX_POLL_S = 30
+TAGS_KEY = "tags_version"
+TAGS_VERSION = "2"  # raise it when write_tags learns new tags
 
 
 @dataclass
@@ -54,7 +58,9 @@ def run(
         raise FileNotFoundError(f"slskd's downloads folder {folders(deps).incoming} is not mounted in Scout")
     conn = _own_connection(deps.conn)
     try:
-        downloader = downloader or Downloader(conn, slskd_client(deps), deps.lb, folders(deps), sleep=sleep)
+        downloader = downloader or Downloader(
+            conn, slskd_client(deps), deps.lb, folders(deps), sleep=sleep, fetch_cover=_cover_fetcher(deps)
+        )
         counts = downloader.run_pass(run_id, pass_no)
         done_paths = downloads.done_paths(conn, run_id)
     finally:
@@ -64,6 +70,42 @@ def run(
     if update_playlist and isinstance(deps.library, JellyfinLibrary) and done_paths:
         in_jellyfin = _publish_to_jellyfin(deps.library, done_paths, sleep)
     return JobResult(counts.get("done", 0), sum(counts.values()), in_jellyfin)
+
+
+def fetch_cover(http: httpx.Client, url: str) -> bytes | None:
+    """The album cover, or None: a missing cover never stops a download."""
+    try:
+        resp = http.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+    except httpx.HTTPError as exc:
+        logger.info("Could not fetch the cover %s: %s", url, exc)
+        return None
+    if resp.status_code != 200 or not resp.headers.get("Content-Type", "").startswith("image/"):
+        logger.info("No cover at %s (%s)", url, resp.status_code)
+        return None
+    return resp.content
+
+
+def _cover_fetcher(deps: Deps) -> Callable[[str], bytes | None]:
+    return lambda url: fetch_cover(deps.http, url) if deps.http is not None else None
+
+
+def complete_tags(deps: Deps) -> int:
+    """Once after an upgrade: write the tags older versions left out (album artist, year, release ids,
+    cover) in the files already downloaded; how many. Files moved since (kept favorites) are left alone."""
+    if kv_get(deps.conn, TAGS_KEY) == TAGS_VERSION:
+        return 0
+    rows = [r for r in downloads.filed(deps.conn) if r.path and Path(r.path).is_file()]
+    if rows:
+        info = deps.lb.recording_info([r.recording_mbid for r in rows])
+        for row in rows:
+            tag_file(row, Path(str(row.path)), info.get(row.recording_mbid), _cover_fetcher(deps))
+    kv_set(deps.conn, TAGS_KEY, TAGS_VERSION)
+    if rows and isinstance(deps.library, JellyfinLibrary):
+        try:
+            deps.library.refresh()
+        except LibraryUnavailable:
+            logger.warning("Could not ask Jellyfin to read the new tags", exc_info=True)
+    return len(rows)
 
 
 def _own_connection(shared: sqlite3.Connection) -> sqlite3.Connection:

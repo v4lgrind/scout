@@ -123,7 +123,7 @@ def build_deps(
         settings=settings,
         lb=ListenBrainzClient(http, str(settings.get("listenbrainz_token"))),
         mb=MusicBrainzClient(
-            http, f"{APP_NAME}/{__version__} ( {REPO_URL} )", cache=cache
+            http, USER_AGENT, cache=cache
         ),
         llm=LLMClient(
             http,
@@ -165,6 +165,7 @@ def fail_stale_runs(conn: sqlite3.Connection, now_ts: int) -> int:
     return cur.rowcount
 
 
+USER_AGENT = f"{APP_NAME}/{__version__} ( {REPO_URL} )"
 PROGRESS_KEY = "run_progress"  # how far the generation is, for the run page
 
 

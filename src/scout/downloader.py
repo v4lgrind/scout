@@ -132,6 +132,25 @@ def _stat(path: Path) -> os.stat_result | None:
         return None
 
 
+def tag_file(
+    row: Download,
+    path: Path,
+    info: RecordingInfo | None,
+    fetch_cover: Callable[[str], bytes | None],
+    tag: Callable[..., None] = write_tags,
+) -> None:
+    """Tag a filed track with what ListenBrainz knows of it; a file that cannot be tagged is kept."""
+    info = info or RecordingInfo(None, None)
+    url = info.cover_url
+    try:
+        tag(path, artist=row.artist, title=row.title, album=info.album,
+            recording_mbid=row.recording_mbid, artist_mbid=row.artist_mbid,
+            album_artist=info.album_artist, year=info.year, release_mbid=info.release_mbid,
+            release_group_mbid=info.release_group_mbid, cover=lambda: fetch_cover(url) if url else None)
+    except TagError as exc:
+        logger.warning("%s", exc)
+
+
 class Downloader:
     def __init__(
         self,
@@ -142,6 +161,7 @@ class Downloader:
         now: Callable[[], int] = lambda: int(time.time()),
         sleep: Callable[[float], None] = time.sleep,
         tag: Callable[..., None] = write_tags,
+        fetch_cover: Callable[[str], bytes | None] = lambda url: None,
     ) -> None:
         self._conn = conn
         self._slskd = slskd
@@ -150,6 +170,7 @@ class Downloader:
         self._now = now
         self._sleep = sleep
         self._tag = tag
+        self._fetch_cover = fetch_cover
         self._info: dict[str, RecordingInfo] = {}
         self._candidates: dict[int, list[SlskdFile]] = {}
         self._slskd_failures: dict[int, int] = {}
@@ -325,12 +346,7 @@ class Downloader:
         self._done(row)
 
     def _tag_file(self, row: Download, path: Path) -> None:
-        info = self._info.get(row.recording_mbid)
-        try:
-            self._tag(path, artist=row.artist, title=row.title, album=info.album if info else None,
-                      recording_mbid=row.recording_mbid, artist_mbid=row.artist_mbid)
-        except TagError as exc:
-            logger.warning("%s", exc)
+        tag_file(row, path, self._info.get(row.recording_mbid), self._fetch_cover, self._tag)
 
     def _locate(self, row: Download) -> Path | None:
         """The finished file in slskd's folder, written since the download started: in the folder

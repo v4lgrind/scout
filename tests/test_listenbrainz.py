@@ -373,5 +373,16 @@ def test_recording_info_reads_length_and_album_in_batches():
 
 
 @respx.mock
+def test_recording_info_reads_the_release_and_its_cover():
+    respx.get(f"{BASE}/1/metadata/recording/").respond(json={"r1": {
+        "recording": {"length": 212_960},
+        "release": {"name": "Blur", "album_artist_name": "Blur", "year": 1997, "mbid": "rel", "release_group_mbid": "rg",
+                    "caa_id": 42, "caa_release_mbid": "rel-with-cover"}}})
+    assert make().recording_info(["r1"])["r1"] == RecordingInfo(
+        length_s=213, album="Blur", album_artist="Blur", year=1997, release_mbid="rel", release_group_mbid="rg",
+        cover_url="https://coverartarchive.org/release/rel-with-cover/42-500.jpg")
+
+
+@respx.mock
 def test_recording_info_of_nothing_makes_no_request():
     assert make().recording_info([]) == {}
