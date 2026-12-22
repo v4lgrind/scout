@@ -86,7 +86,7 @@ Scout's container starts as root only to create `/data` and give it to the `app`
 
 ## First run
 
-1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then ListenBrainz, the LLM, Jellyfin, slskd and notifications. The wizard refuses a slskd key that is wrong or read-only.
+1. Open `http://<host>:8080`. You are redirected to the setup wizard: set a password, then ListenBrainz, the LLM, Jellyfin, slskd and notifications. **Test connection**, under each service, checks the address and the key you just typed before you save, and says which one is wrong; for the LLM it also suggests the server's models. The same buttons are in the settings.
 2. In **Settings → Library**, click **Test downloads**: it checks slskd, both folders and the Jellyfin library.
 3. Click **Run now** to generate the first playlist (about 10 to 30 minutes, depending on the model). The downloads then start in the background; follow them on the week page (✔ downloaded, … downloading, ✖ not found).
 

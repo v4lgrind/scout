@@ -47,3 +47,17 @@
   {% if f.error %}<p class="error" id="{{ f.key }}-error">{{ f.error }}</p>{% endif %}
 </div>
 {% endmacro %}
+
+{# A group of settings, with a "Test connection" button when it is a service (htmx sends the
+   form's current values, limited to this group; the answer also fills the model suggestions). #}
+{% macro service_fields(group, fields) %}
+{% for f in fields %}{{ field(f, datalist="llm-models" if f.key == "llm_model" and not f.locked else None) }}{% endfor %}
+{% if group == "llm" %}<datalist id="llm-models"></datalist>{% endif %}
+{% if group in ("listenbrainz", "llm", "jellyfin", "slskd") %}
+<div class="field connection">
+  <button type="button" class="secondary" hx-post="/setup/test/{{ group }}" hx-target="#test-{{ group }}"
+    hx-params="csrf,{{ fields | map(attribute="key") | join(",") }}" hx-disabled-elt="this">{{ t("connection.test") }}</button>
+  <p id="test-{{ group }}" role="status"></p>
+</div>
+{% endif %}
+{% endmacro %}

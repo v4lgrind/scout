@@ -6,30 +6,27 @@ import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from html import escape
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from starlette.datastructures import FormData
 from starlette.responses import Response
 
 from .. import notify
-from ..downloads_check import check_downloads, slskd_check
+from ..connections import REQUIRED, check_connection
+from ..downloads_check import check_downloads
 from ..housekeeping import load_report
 from ..i18n import t
-from ..listenbrainz import ListenBrainzClient
-from ..llm import LLMClient, LLMError
 from ..reset import reset_recommendations
 from ..scheduler import reschedule
-from ..settings import FIELD_BY_KEY, FIELDS, Settings, keeps_key, keeps_llm_key, save_settings
+from ..settings import FIELD_BY_KEY, FIELDS, SERVER_KEYS, Settings, keeps_key, save_settings
 from . import load_settings, render
 from .auth import (
     MIN_PASSWORD_LENGTH,
     CsrfForm,
     check_login,
-    csrf_header,
     password_is_set,
     store_password,
 )
@@ -51,7 +48,6 @@ PREVIEWED = ("webhook_url", "notify_urls")
 SETUP_REQUIRED = ("listenbrainz_user", "listenbrainz_token", "llm_base_url", "llm_model")
 ACCOUNT_KEY = "auth_username"
 SCHEDULE_KEYS = ("schedule_day", "schedule_time", "prefetch_time", "housekeeping_time", "timezone")
-LLM_PROBE_TIMEOUT = 15.0
 
 HttpFactory = Callable[[], httpx.Client]
 
@@ -127,30 +123,11 @@ def _effective(settings: Settings, updates: dict[str, str], key: str) -> str:
     return _display(settings, key)
 
 
-def _token_user(http_factory: HttpFactory, token: str) -> str | None:
-    with http_factory() as http:
-        try:
-            return ListenBrainzClient(http, token).validate_token()
-        except Exception:  # any failure means the token could not be confirmed
-            logger.warning("ListenBrainz token validation failed", exc_info=True)
-            return None
-
-
-def _slskd_problem(http_factory: HttpFactory, url: str, api_key: str) -> str | None:
-    """Why slskd cannot be used with this key, or None when it can."""
-    with http_factory() as http:
-        _label, ok, detail = slskd_check(http, url, api_key)
-    return None if ok else detail
-
-
-def _models(http_factory: HttpFactory, base_url: str, api_key: str) -> list[str] | None:
-    with http_factory() as http:
-        try:
-            client = LLMClient(http, base_url, "", api_key=api_key or None, timeout=LLM_PROBE_TIMEOUT)
-            return client.list_models()
-        except LLMError:
-            logger.warning("Listing LLM models failed", exc_info=True)
-            return None
+def _form_values(settings: Settings, updates: dict[str, str]) -> Callable[[str], str]:
+    """The values the form stands for. A stored key is left out when its server's address changed:
+    it only ever goes to the server it was entered for."""
+    withheld = {key for url_key, key in SERVER_KEYS.items() if not keeps_key(settings, updates, url_key)}
+    return lambda key: "" if key in withheld else _effective(settings, updates, key)
 
 
 # --- login -----------------------------------------------------------------
@@ -218,9 +195,7 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
         keys += (ACCOUNT_KEY,)
     updates = _editable_updates(form, settings, keys)
 
-    def value(key: str) -> str:
-        return _effective(settings, updates, key)
-
+    value = _form_values(settings, updates)
     errors: dict[str, str] = {}
     for key in SETUP_REQUIRED + ((ACCOUNT_KEY,) if needs_account else ()):
         if not value(key):
@@ -232,23 +207,18 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
         elif password != str(form.get("password_confirm", "")):
             errors["password"] = t("setup.error.password_mismatch")
 
-    lb_user, lb_token = value("listenbrainz_user"), value("listenbrainz_token")
-    if lb_user and lb_token:
-        name = _token_user(state.http_factory, lb_token)
-        if name is None or name.casefold() != lb_user.casefold():
-            errors["listenbrainz_token"] = t("setup.error.lb_token")
-    llm_url = value("llm_base_url")
-    llm_key = value("llm_api_key") if keeps_llm_key(settings, updates) else ""
-    if llm_url and _models(state.http_factory, llm_url, llm_key) is None:
-        errors["llm_base_url"] = t("setup.error.llm")
+    checked = [s for s in ("listenbrainz", "llm") if all(value(k) for k in REQUIRED[s])]
     # Checked only when edited here: an env-locked or unchanged slskd must not block the wizard.
-    slskd_edited = any(k in updates and updates[k].strip() for k in ("slskd_url", "slskd_api_key"))
-    slskd_key = value("slskd_api_key") if keeps_key(settings, updates, "slskd_url") else ""
+    slskd_edited = any(updates.get(k) for k in REQUIRED["slskd"])
     if slskd_edited and value("slskd_url"):
-        if not slskd_key:
+        if value("slskd_api_key"):
+            checked.append("slskd")
+        else:
             errors["slskd_api_key"] = t("setup.error.required")
-        elif problem := _slskd_problem(state.http_factory, value("slskd_url"), slskd_key):
-            errors["slskd_api_key"] = problem
+    for service in checked:
+        result = check_connection(service, state.http_factory, value)
+        if not result.ok:
+            errors[result.field] = result.message
 
     if not errors:
         rejected = save_settings(state.conn, settings, updates)
@@ -264,18 +234,15 @@ def setup_submit(request: Request, form: CsrfForm) -> Response:
     return _redirect("/")
 
 
-@router.get("/setup/models", response_class=HTMLResponse, dependencies=[Depends(csrf_header)])
-def setup_models(request: Request, base_url: str = "") -> HTMLResponse:
+@router.post("/setup/test/{service}")
+def connection_test(request: Request, service: str, form: CsrfForm) -> Response:
+    """Check one service with the values in the form, saved or not. Saves nothing."""
+    if service not in REQUIRED:
+        raise HTTPException(status_code=404)
     settings = load_settings(request)
-    stored_url = _display(settings, "llm_base_url")
-    url = base_url.strip() or stored_url
-    # The stored key only ever goes to the stored server, never to a caller-chosen URL.
-    same_server = url.rstrip("/") == stored_url.rstrip("/")
-    api_key = _display(settings, "llm_api_key") if same_server else ""
-    models = _models(request.app.state.http_factory, url, api_key) if url else None
-    if not models:
-        return HTMLResponse(f'<option value="" disabled>{escape(t("setup.error.llm"))}</option>')
-    return HTMLResponse("".join(f'<option value="{escape(m)}">{escape(m)}</option>' for m in models))
+    updates = _editable_updates(form, settings, SETUP_SECTIONS[service])
+    result = check_connection(service, request.app.state.http_factory, _form_values(settings, updates))
+    return render(request, "_connection.html", result=result)
 
 
 # --- settings --------------------------------------------------------------

@@ -19,7 +19,6 @@ from ..settings import Settings
 
 PASSWORD_KEY = "auth_password_hash"
 MIN_PASSWORD_LENGTH = 8
-CSRF_HEADER = "X-CSRF"
 
 _hasher = PasswordHasher()
 
@@ -74,11 +73,6 @@ async def csrf_form(request: Request) -> FormData:
     form = await request.form()
     _check_csrf(request, form.get("csrf"))
     return form
-
-
-def csrf_header(request: Request) -> None:
-    """Dependency for htmx GETs with side effects: token sent in the X-CSRF header."""
-    _check_csrf(request, request.headers.get(CSRF_HEADER))
 
 
 CsrfForm = Annotated[FormData, Depends(csrf_form)]

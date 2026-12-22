@@ -201,7 +201,11 @@ class Settings:
 
 
 # Server URL -> the API key that only ever goes to that server.
-SERVER_KEYS = {"llm_base_url": "llm_api_key", "slskd_url": "slskd_api_key"}
+SERVER_KEYS = {
+    "llm_base_url": "llm_api_key",
+    "jellyfin_url": "jellyfin_api_key",
+    "slskd_url": "slskd_api_key",
+}
 
 
 def server_changed(current: Settings, updates: dict[str, str], url_key: str = "llm_base_url") -> bool:
@@ -213,10 +217,6 @@ def server_changed(current: Settings, updates: dict[str, str], url_key: str = "l
     return new.rstrip("/") != old.rstrip("/")
 
 
-def llm_server_changed(current: Settings, updates: dict[str, str]) -> bool:
-    return server_changed(current, updates, "llm_base_url")
-
-
 def keeps_key(current: Settings, updates: dict[str, str], url_key: str = "llm_base_url") -> bool:
     """Whether the current API key still applies after ``updates``: a stored key only
     ever goes to the server it was entered for, unless a new key is typed with it."""
@@ -224,10 +224,6 @@ def keeps_key(current: Settings, updates: dict[str, str], url_key: str = "llm_ba
     if current.is_locked(key) or updates.get(key, "").strip():
         return True
     return not server_changed(current, updates, url_key)
-
-
-def keeps_llm_key(current: Settings, updates: dict[str, str]) -> bool:
-    return keeps_key(current, updates, "llm_base_url")
 
 
 def save_settings(conn: sqlite3.Connection, current: Settings, updates: dict[str, str]) -> dict[str, str]:

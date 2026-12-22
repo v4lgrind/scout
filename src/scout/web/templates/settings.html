@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field %}
+{% from "_macros.html" import service_fields %}
 {% block title %}{{ t("settings.title") }}{% endblock %}
 {% block content %}
 <h1>{{ t("settings.title") }}</h1>
@@ -17,7 +17,7 @@
   {% for group, fields in groups %}
   <fieldset>
     <legend>{{ t("group." ~ group) }}</legend>
-    {% for f in fields %}{{ field(f) }}{% endfor %}
+    {{ service_fields(group, fields) }}
   </fieldset>
   {% endfor %}
   <button type="submit">{{ t("settings.submit") }}</button>

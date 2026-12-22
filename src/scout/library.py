@@ -13,6 +13,10 @@ class LibraryUnavailable(Exception):
     pass
 
 
+class JellyfinUserNotFound(LibraryUnavailable):
+    pass
+
+
 class LibrarySource(Protocol):
     discoveries_path: str
 
@@ -100,7 +104,11 @@ class JellyfinLibrary:
         for user in self._get("/Users"):
             if user.get("Name", "").casefold() == wanted:
                 return user["Id"]
-        raise LibraryUnavailable("Jellyfin user not found")
+        raise JellyfinUserNotFound("Jellyfin user not found")
+
+    def check_user(self) -> None:
+        """Raise LibraryUnavailable if Jellyfin does not answer, refuses the key or has no such user."""
+        self._user_id()
 
     def tracks(self) -> list[LibTrack]:
         user_id = self._user_id()

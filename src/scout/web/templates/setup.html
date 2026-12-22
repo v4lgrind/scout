@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import field %}
+{% from "_macros.html" import field, service_fields %}
 {% block title %}{{ t("setup.title") }}{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
@@ -31,22 +31,7 @@
   <fieldset>
     <legend>{{ t("group." ~ group) }}</legend>
     {% if group in ("jellyfin", "slskd", "notifications") %}<p class="hint optional">{{ t("setup.optional") }}</p>{% endif %}
-    {% for f in fields %}
-    {% if f.key == "llm_model" %}
-    {{ field(f, datalist=None if f.locked else "llm-models") }}
-    {% if not f.locked %}
-    <datalist id="llm-models"></datalist>
-    <div class="field">
-      <button type="button" class="secondary" aria-describedby="load-models-hint"
-        hx-get="/setup/models" hx-target="#llm-models" hx-headers='{"X-CSRF": "{{ csrf }}"}'
-        hx-vals='js:{base_url: document.getElementById("llm_base_url").value}'>{{ t("setup.load_models") }}</button>
-      <p class="hint" id="load-models-hint">{{ t("setup.load_models_hint") }}</p>
-    </div>
-    {% endif %}
-    {% else %}
-    {{ field(f) }}
-    {% endif %}
-    {% endfor %}
+    {{ service_fields(group, fields) }}
   </fieldset>
   {% endfor %}
   <button type="submit">{{ t("setup.submit") }}</button>
