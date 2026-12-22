@@ -1,6 +1,6 @@
 [project]
 name = "scout"
-version = "0.1.2"
+version = "0.1.3"
 description = "Self-hosted service generating ListenBrainz discovery playlists with a local LLM"
 readme = "README.md"
 license = { text = "MIT" }
