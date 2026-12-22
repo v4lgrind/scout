@@ -27,5 +27,8 @@
     {% if flash %}<p class="notice" role="status">{{ flash }}</p>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% block footer %}
+  <footer class="site-footer"><a href="{{ repo_url }}/releases/tag/v{{ version }}" rel="noopener">{{ app_name }} {{ version }}</a></footer>
+  {% endblock %}
 </body>
 </html>
