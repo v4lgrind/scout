@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- The run page shows how far a run is: valid tracks out of the total, what Scout is doing (waiting for
+  the model, checking titles, replacing rejected ones), the elapsed time, and the downloads as a last
+  step with their counts. It keeps updating until the downloads are finished.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added

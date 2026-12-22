@@ -1,10 +1,26 @@
-<section id="run-status" aria-live="polite"
-  {%- if run.status == "running" %} hx-get="/runs/{{ run_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-  <p><strong>{{ t("run.status." ~ run.status) }}</strong></p>
+<section id="run-status"
+  {%- if live %} hx-get="/runs/{{ run_id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <p aria-live="polite"><strong>{{ t("run.status.downloading" if downloading else "run.status." ~ run.status) }}</strong></p>
+  <p class="hint">
+    {%- if run.status == "running" %}{{ t("run.elapsed", minutes=minutes) }} {{ t("run.leave") }}
+    {%- elif downloading %}{{ t("run.leave_downloads") }}
+    {%- elif run.finished_at %}{{ t("run.duration", minutes=minutes) }}{% endif %}</p>
   <ol class="stages">
     {% for name, state in stages %}
     <li data-stage="{{ name }}" data-state="{{ state }}"{% if state == "current" %} aria-current="step"{% endif %}>
-      {{ t("stage." ~ name) }} <span class="hint">({{ t("stage.state." ~ state) }})</span>
+      <span class="stage-name">{{ t("stage." ~ name) }}</span> <span class="hint">({{ t("stage.state." ~ state) }})</span>
+      {% if name == "generate" and progress %}
+      <div class="stage-progress">
+        <progress max="{{ progress.target }}" value="{{ progress.accepted }}" aria-label="{{ t("stage.generate") }}"></progress>
+        <p>{{ t("run.progress.accepted", done=progress.accepted, total=progress.target) }}</p>
+        <p class="hint">{{ t("run.progress." ~ progress.step, done=progress.done, total=progress.total) }}</p>
+      </div>
+      {% elif name == "download" and downloads %}
+      <div class="stage-progress">
+        {% if downloading %}<progress max="{{ downloads.done + downloads.missing + downloads.left }}" value="{{ downloads.done + downloads.missing }}" aria-label="{{ t("stage.download") }}"></progress>{% endif %}
+        <p>{{ t("run.progress.downloads" if downloading else "run.progress.downloaded", **downloads) }}</p>
+      </div>
+      {% endif %}
     </li>
     {% endfor %}
   </ol>

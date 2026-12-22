@@ -118,6 +118,13 @@ def test_pipeline_end_to_end_success(conn):
     assert kv_get(conn, "playlist_mbid") == "playlist-1"
 
 
+def test_generation_progress_is_kept_for_the_run_page(conn):
+    result = run_generation(make_deps(conn), "manual")
+    progress = json.loads(kv_get(conn, "run_progress"))
+    assert progress["run_id"] == result.run_id
+    assert (progress["step"], progress["accepted"], progress["target"]) == ("fallback", 50, 50)
+
+
 def test_uses_given_run_id(conn):
     run_id = create_run(conn, "manual", 1, NOW_TS)
     assert run_row(conn, run_id)["status"] == "running"

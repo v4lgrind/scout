@@ -76,6 +76,7 @@ class SelectionContext:
     tools_enabled: bool = False  # let the LLM check its candidates (function calling)
     quota_new: int = QUOTA_NEW
     quota_known: int = QUOTA_KNOWN
+    on_progress: Callable[..., None] = lambda **_: None  # step, done, total, accepted, target
 
     def quota(self, category: Category) -> int:
         return self.quota_new if category == "new" else self.quota_known
@@ -183,6 +184,12 @@ class _Selection:
         self.mb_streak = 0
         self.lookup_enabled = True
         self.topup_used: Counter = Counter()
+        self.first_calls = len(_chunks(ctx.new_seeds, SEEDS_PER_CALL)) + bool(ctx.known_artists)
+
+    def report(self, step: str, done: int = 0, total: int = 0) -> None:
+        target = self.ctx.quota_new + self.ctx.quota_known
+        accepted = min(target, sum(len(v) for v in self.accepted.values()))
+        self.ctx.on_progress(step=step, done=done, total=total, accepted=accepted, target=target)
 
     def under_quota(self, category: Category) -> bool:
         return len(self.accepted[category]) < self.ctx.quota(category)
@@ -193,6 +200,10 @@ class _Selection:
 
     def ask(self, user: str) -> list[Recommendation]:
         self.stats.llm_calls += 1
+        if self.stats.rounds:
+            self.report("replace", self.stats.rounds, MAX_ROUNDS)
+        else:
+            self.report("ask", self.stats.llm_calls, self.first_calls)
         started = time.monotonic()
         logger.info("LLM call %d started", self.stats.llm_calls)
         try:
@@ -256,7 +267,8 @@ class _Selection:
         rejected = []
         before = sum(len(v) for v in self.accepted.values())
         ordered = _by_confidence(recs)
-        for rec, pre in zip(ordered, self.prematch(ordered)):
+        for i, (rec, pre) in enumerate(zip(ordered, self.prematch(ordered)), 1):
+            self.report("check", i, len(ordered))
             if pre is not None:
                 self.stats.lb_matched += 1
             if pre is not None:
@@ -337,6 +349,7 @@ class _Selection:
         return render_more(self.ctx.prompts, self.ctx.profile, seeds, self.avoid_names("new"), missing)
 
     def fallback(self) -> None:
+        self.report("fallback")
         for _, rej in self.rejections:
             c, artist = rej.category, rej.artist
             if rej.reason not in _FALLBACK_REASONS or artist is None:
@@ -347,6 +360,7 @@ class _Selection:
             track = self.guarded(lambda artist=artist, avoid=avoid: popular_track(self.ctx.lb, self.ctx.mb, artist, *avoid))
             if track is not None:
                 self.accept(Accepted(c, rej.rec, track, "fallback"))
+                self.report("fallback")
 
     def compose(self) -> list[Accepted]:
         new = _by_confidence(self.accepted["new"], lambda a: a.rec)
