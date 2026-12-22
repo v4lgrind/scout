@@ -595,3 +595,22 @@ def test_default_quotas_keep_the_30_track_minimum():
     from scout.selection import MIN_TOTAL
 
     assert make_ctx().min_total() == MIN_TOTAL == 30
+
+
+def test_progress_is_reported_at_each_step():
+    seen = []
+    # New artists come with unknown titles: replacements, then popular titles, fill the gap.
+    llm = FakeLLM(script(new=lambda seed, n: rec(f"New {n}", seed, titles=("Nope",))))
+    select(make_ctx(llm=llm, on_progress=lambda **p: seen.append(p)))
+    steps = [p["step"] for p in seen]
+    assert list(dict.fromkeys(steps)) == ["ask", "check", "replace", "fallback"]
+    asks = [p for p in seen if p["step"] == "ask"]
+    assert (asks[0]["done"], asks[0]["total"]) == (1, 5) and asks[-1]["done"] == 5
+    assert max(p["done"] for p in seen if p["step"] == "check") >= 20
+    assert seen[0]["accepted"] == 0 and seen[-1]["accepted"] > 0 and all(p["target"] == 50 for p in seen)
+
+
+def test_progress_never_goes_over_the_target():
+    seen = []
+    select(make_ctx(on_progress=lambda **p: seen.append(p)))  # 64 valid proposals for 50 places
+    assert max(p["accepted"] for p in seen) == 50

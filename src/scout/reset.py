@@ -18,7 +18,7 @@ def reset_recommendations(conn: sqlite3.Connection) -> dict[str, int]:
     """
     counts: dict[str, int] = {}
     with conn:
-        conn.execute("DELETE FROM kv WHERE key = 'download_pass'")  # its run ids are about to be reused
+        conn.execute("DELETE FROM kv WHERE key IN ('download_pass', 'run_progress')")  # their run ids are about to be reused
         for table in RESET_TABLES:
             counts[table] = conn.execute(f"DELETE FROM {table}").rowcount
     return {t: counts[t] for t in ("runs", "suggestions", "rejections", "seeds_used")}

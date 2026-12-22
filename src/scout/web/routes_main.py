@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from starlette.responses import Response
 
+from .. import downloads
 from ..i18n import t
 from ..scheduler import next_weekly_run
 from ..settings import Settings
@@ -16,7 +18,8 @@ from .auth import CsrfForm
 
 router = APIRouter()
 
-STAGES = ("sync", "learn", "generate", "publish", "done")
+STAGES = ("sync", "learn", "generate", "publish")
+QUEUE_GRACE_S = 60  # a run that just finished: its downloads are about to be queued
 
 
 def _tz(request: Request) -> str:
@@ -25,7 +28,7 @@ def _tz(request: Request) -> str:
 
 def stage_states(status: str, stage: str | None) -> list[tuple[str, str]]:
     """(stage, state) pairs; state is done, current, failed or pending."""
-    current = STAGES.index(stage) if stage in STAGES else -1
+    current = STAGES.index(stage) if stage in STAGES else len(STAGES) if stage == "done" else -1
     states = []
     for i, name in enumerate(STAGES):
         if status == "success" or i < current:
@@ -133,10 +136,29 @@ def _status_context(request: Request, run_id: int) -> dict[str, object]:
     status = queries.run_status(conn, run_id)
     if status is None:
         raise HTTPException(status_code=404)
+    now = int(time.time())
+    running, finished = status["status"] == "running", status["finished_at"]
+    stages = stage_states(status["status"], status["stage"])
+    counts = downloads.summary(conn, run_id)
+    left = counts.get("pending", 0) + counts.get("downloading", 0)
+    expected = status["trigger"] != "eval" and load_settings(request).slskd_configured()
+    about_to_start = (
+        expected and not counts and status["status"] == "success" and now - (finished or 0) < QUEUE_GRACE_S
+    )
+    downloading = bool(left) or about_to_start
+    if counts or about_to_start:
+        stages.append(("download", "current" if downloading else "done"))
+    elif expected and running:
+        stages.append(("download", "pending"))
     return {
         "run_id": run_id,
         "run": status,
-        "stages": stage_states(status["status"], status["stage"]),
+        "stages": stages,
+        "progress": queries.run_progress(conn, run_id) if running and status["stage"] == "generate" else None,
+        "downloads": {"done": counts.get("done", 0), "missing": counts.get("missing", 0), "left": left} if counts else None,
+        "downloading": downloading,
+        "live": running or downloading,
+        "minutes": max(0, (now if running else finished or now) - status["started_at"]) // 60,
     }
 
 

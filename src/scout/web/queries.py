@@ -9,7 +9,9 @@ from datetime import UTC, datetime, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ..db import kv_get
 from ..learning import VERDICT_WINDOW
+from ..pipeline import PROGRESS_KEY
 
 TIME_FORMAT = "%Y-%m-%d %H:%M"
 RECENT_RUNS = 20
@@ -197,17 +199,27 @@ def run_stats(conn: sqlite3.Connection, run_id: int) -> dict[str, Any]:
 def run_status(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
     """Live state of a run, or None when the id is unknown."""
     row = conn.execute(
-        "SELECT status, stage, error, warnings, stats FROM runs WHERE id = ?", (run_id,)
+        "SELECT status, stage, error, warnings, stats, trigger, started_at, finished_at FROM runs WHERE id = ?",
+        (run_id,),
     ).fetchone()
     if row is None:
         return None
     return {
         "status": row["status"],
         "stage": row["stage"],
+        "trigger": row["trigger"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"],
         "error": row["error"],
         "warnings": _json(row["warnings"], []),
         "stats": _json(row["stats"], {}),
     }
+
+
+def run_progress(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
+    """How far the generation of this run is, or None before its first step."""
+    progress = _json(kv_get(conn, PROGRESS_KEY), {})
+    return progress if progress.get("run_id") == run_id else None
 
 
 def eval_count(conn: sqlite3.Connection) -> int:

@@ -1,6 +1,8 @@
 import json
 import re
+import time
 from datetime import UTC, datetime
+from html import unescape
 from typing import get_args
 
 import pytest
@@ -177,7 +179,7 @@ def test_run_page_marks_stages(conn):
     assert f'hx-get="/runs/{running}/status"' in page
     stages = re.findall(r'data-stage="(\w+)" data-state="(\w+)"', page)
     assert stages == [("sync", "done"), ("learn", "current"), ("generate", "pending"),
-                      ("publish", "pending"), ("done", "pending")]
+                      ("publish", "pending")]
 
 
 def test_run_page_failure_shows_escaped_error_and_warnings(conn):
@@ -186,6 +188,73 @@ def test_run_page_failure_shows_escaped_error_and_warnings(conn):
     assert "&lt;script&gt;boom&lt;/script&gt;" in page and "<script>boom" not in page
     assert "LB slow" in page
     assert re.findall(r'data-stage="(\w+)" data-state="(\w+)"', page)[2] == ("generate", "failed")
+
+
+def progress(conn, run_id, step, done=0, total=0, accepted=23):
+    kv_set(conn, "run_progress", json.dumps(
+        {"run_id": run_id, "step": step, "done": done, "total": total, "accepted": accepted, "target": 50}))
+
+
+@pytest.mark.parametrize(("step", "done", "total"), [("ask", 3, 9), ("check", 12, 42), ("replace", 2, 3), ("fallback", 0, 0)])
+def test_run_page_shows_how_far_the_generation_is(conn, step, done, total):
+    run_id = add_run(conn, status="running", stage="generate", started=int(time.time()) - 400)
+    progress(conn, run_id, step, done, total)
+    page = unescape(logged_in_client(conn).get(f"/runs/{run_id}/status").text)
+    assert '<progress max="50" value="23"' in page and t("run.progress.accepted", done=23, total=50) in page
+    assert t(f"run.progress.{step}", done=done, total=total) in page
+    assert t("run.elapsed", minutes=6) in page
+
+
+def test_run_page_ignores_the_progress_of_another_run(conn):
+    run_id = add_run(conn, status="running", stage="generate")
+    progress(conn, run_id + 1, "ask", 3, 9)
+    assert "<progress" not in logged_in_client(conn).get(f"/runs/{run_id}/status").text
+
+
+def downloads_of(conn, run_id, *statuses):
+    ids = [r[0] for r in conn.execute("SELECT id FROM suggestions WHERE run_id = ? ORDER BY id", (run_id,))]
+    conn.executemany("INSERT INTO downloads (suggestion_id, status, updated_at) VALUES (?, ?, 0)", list(zip(ids, statuses)))
+    conn.commit()
+
+
+def test_run_page_follows_the_downloads_after_publishing(conn):
+    run_id = published_run(conn, int(time.time()) - 60, ["pending"] * 4)
+    downloads_of(conn, run_id, "done", "missing", "downloading", "pending")
+    client = logged_in_client(conn)
+    page = client.get(f"/runs/{run_id}/status").text
+    assert 'data-stage="download" data-state="current"' in page and "hx-trigger" in page
+    assert t("run.status.downloading") in page and '<progress max="4" value="2"' in page
+    assert t("run.progress.downloads", done=1, missing=1, left=2) in unescape(page)
+    assert f'href="/runs/{run_id}/tracks"' in page  # the week can already be opened
+
+    conn.execute("UPDATE downloads SET status = 'done' WHERE status IN ('pending', 'downloading')")
+    conn.commit()
+    page = client.get(f"/runs/{run_id}/status").text
+    assert 'data-stage="download" data-state="done"' in page and "hx-trigger" not in page
+    assert t("run.status.success") in page and t("run.progress.downloaded", done=3, missing=1) in unescape(page)
+
+
+def test_run_page_waits_for_the_downloads_to_be_queued(conn):
+    save_settings(conn, Settings.load(conn, {}), {"slskd_url": "http://slskd", "slskd_api_key": "k"})
+    client = logged_in_client(conn)
+    fresh = published_run(conn, int(time.time()), ["pending"])
+    old = published_run(conn, ts(2026, 11, 22), ["pending"])  # published before slskd was set up
+    conn.execute("UPDATE runs SET finished_at = ? WHERE id = ?", (int(time.time()), fresh))
+    conn.execute("UPDATE runs SET finished_at = started_at + 600 WHERE id = ?", (old,))
+    conn.commit()
+    page = client.get(f"/runs/{fresh}/status").text
+    assert 'data-stage="download" data-state="current"' in page and "hx-trigger" in page
+    page = client.get(f"/runs/{old}/status").text
+    assert 'data-stage="download"' not in page and "hx-trigger" not in page
+    assert t("run.duration", minutes=10) in page
+
+
+def test_run_page_announces_the_download_stage_only_with_slskd(conn):
+    run_id = add_run(conn, status="running", stage="sync")
+    client = logged_in_client(conn)
+    assert 'data-stage="download"' not in client.get(f"/runs/{run_id}/status").text
+    save_settings(conn, Settings.load(conn, {}), {"slskd_url": "http://slskd", "slskd_api_key": "k"})
+    assert 'data-stage="download" data-state="pending"' in client.get(f"/runs/{run_id}/status").text
 
 
 def test_playlist_link_in_header(conn):
@@ -206,9 +275,9 @@ def test_empty_state_explains_first_run_and_downloads(conn):
 def test_dynamic_locale_keys_exist():
     from scout.web.routes_main import STAGES
 
-    keys = [f"stage.{s}" for s in STAGES]
+    keys = [f"stage.{s}" for s in (*STAGES, "download")]
     keys += [f"stage.state.{s}" for s in ("done", "current", "failed", "pending")]
-    keys += [f"run.status.{s}" for s in ("running", "success", "failed", "insufficient")]
+    keys += [f"run.status.{s}" for s in ("running", "downloading", "success", "failed", "insufficient")]
     keys += [f"verdict.{v}" for v in ("success", "failure", "void", "pending")]
     keys += [f"category.{c}" for c in ("new", "known")]
     keys += [f"signal.{s}" for s in ("favorite", "relisten", "superseded", "never_downloaded", "timeout")]

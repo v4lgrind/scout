@@ -15,6 +15,7 @@ from typing import Literal
 import httpx
 
 from . import APP_NAME, REPO_URL, __version__
+from .db import kv_set
 from .history import (
     KnownSets,
     known_artists,
@@ -162,6 +163,9 @@ def fail_stale_runs(conn: sqlite3.Connection, now_ts: int) -> int:
     if cur.rowcount:
         logger.warning("Marked %s interrupted run(s) as failed", cur.rowcount)
     return cur.rowcount
+
+
+PROGRESS_KEY = "run_progress"  # how far the generation is, for the run page
 
 
 def _set_stage(conn: sqlite3.Connection, run_id: int, stage: str) -> None:
@@ -335,6 +339,7 @@ def run_generation(
 
         _set_stage(conn, run_id, "generate")
         ctx = _context(deps, now_ts, library)
+        ctx.on_progress = lambda **p: kv_set(conn, PROGRESS_KEY, json.dumps({"run_id": run_id, **p}))
         try:
             selection = select(ctx)
         except InsufficientTracks as exc:

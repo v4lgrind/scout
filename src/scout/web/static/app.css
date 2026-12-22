@@ -326,8 +326,12 @@ tbody th a { font-weight: 800; }
 /* --- Run progress ------------------------------------------------------------------ */
 
 .stages { padding-left: 1.25rem; }
-.stages li { margin: 0.25rem 0; }
-.stages [data-state="current"] { font-weight: 800; }
+.stages li { margin: 0.5rem 0; }
+.stages [data-state="current"] .stage-name { font-weight: 800; }
+.stages [data-state="pending"] { color: var(--ink-2); }
+.stage-progress { margin: 0.5rem 0 1rem; }
+.stage-progress p { margin: 0.25rem 0 0; }
+.stage-progress progress { width: 100%; max-width: 28rem; height: 10px; accent-color: var(--action); }
 .stages [data-state="done"]::marker { content: "✓ "; color: var(--ok); }
 .stages [data-state="failed"] { color: var(--bad); }
 
