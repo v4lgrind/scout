@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
 ### Added
 
 - **Test connection** under ListenBrainz, the LLM, Jellyfin and slskd, in the setup wizard and the
@@ -86,5 +88,6 @@ First public version.
   The privacy section now says the history goes to the configured LLM.
 - Default playlist description no longer says "self-hosted LLM".
 
-[Unreleased]: https://github.com/v4lgrind/scout/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/v4lgrind/scout/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/v4lgrind/scout/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/v4lgrind/scout/releases/tag/v0.1.0
