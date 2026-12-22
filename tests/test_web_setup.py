@@ -72,7 +72,7 @@ def test_setup_rejects_token_for_other_user(conn, services):
     r = client.post("/setup", data=setup_form(csrf(client, "/setup")))
 
     assert r.status_code == 200
-    assert t("setup.error.lb_token") in r.text
+    assert t("connection.lb_other_user") in r.text
     assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
     assert kv_get(conn, auth.PASSWORD_KEY) is None
 
@@ -82,7 +82,7 @@ def test_setup_rejects_unreachable_llm(conn, services):
     client = client_for(conn)
     r = client.post("/setup", data=setup_form(csrf(client, "/setup")))
 
-    assert r.status_code == 200 and t("setup.error.llm") in r.text
+    assert r.status_code == 200 and t("connection.unreachable") in r.text
     assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
 
 
@@ -124,54 +124,10 @@ def test_setup_requires_login_once_password_set(conn):
     assert r.status_code == 303 and r.headers["location"] == "/login"
 
 
-def models(client, base_url, token=None):
-    token = token or csrf(client, "/setup")
-    return client.get("/setup/models", params={"base_url": base_url}, headers={"X-CSRF": token})
-
-
-def test_setup_models_lists_options(conn, services):
-    client = client_for(conn)
-    ok = models(client, LLM_URL)
-    assert '<option value="m1">' in ok.text and '<option value="m2">' in ok.text
-    services.get(f"{LLM_URL}/models").respond(500)
-    failed = models(client, LLM_URL)
-    assert "disabled" in failed.text and t("setup.error.llm") in failed.text
-    assert t("setup.error.llm") in models(client, "http://host:abc/v1").text
-
-
-def test_setup_models_requires_csrf_header(conn, services):
-    client = client_for(conn)
-    csrf(client, "/setup")
-    assert client.get("/setup/models", params={"base_url": LLM_URL}).status_code == 400
-    bad = client.get("/setup/models", params={"base_url": LLM_URL}, headers={"X-CSRF": "wrong"})
-    assert bad.status_code == 400
-    assert not services.calls
-
-
-def test_setup_models_sends_stored_key_only_to_stored_url(conn, services):
-    other = services.get("http://evil.test/v1/models").respond(json={"data": [{"id": "x"}]})
-    client = client_for(conn, {"LLM_API_KEY": "sk-SECRET", "LLM_BASE_URL": LLM_URL + "/"})
-    token = csrf(client, "/setup")
-
-    models(client, "http://evil.test/v1", token)
-    assert "authorization" not in other.calls.last.request.headers
-
-    assert '<option value="m1">' in models(client, LLM_URL, token).text
-    stored = services.routes[1].calls.last.request
-    assert stored.headers["authorization"] == "Bearer sk-SECRET"
-
-
-def test_setup_models_requires_login_once_password_set(conn, services):
-    configure(conn)
-    r = client_for(conn).get("/setup/models", params={"base_url": LLM_URL})
-    assert r.status_code == 303 and r.headers["location"] == "/login"
-    assert not services.calls
-
-
 def test_setup_rejects_malformed_llm_url(conn, services):
     client = client_for(conn)
     r = client.post("/setup", data=setup_form(csrf(client, "/setup"), llm_base_url="http://host:abc/v1"))
-    assert r.status_code == 200 and t("setup.error.llm") in r.text
+    assert r.status_code == 200 and t("connection.unreachable") in r.text
     assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
 
 

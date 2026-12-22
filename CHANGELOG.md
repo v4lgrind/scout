@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Test connection** under ListenBrainz, the LLM, Jellyfin and slskd, in the setup wizard and the
+  settings: it checks the address and key as typed, before saving, and says what to correct (wrong key,
+  no answer, address without its `/v1` or `/api`, unknown Jellyfin user, model the server does not list).
+
+### Changed
+
+- "Load models" is gone: testing the LLM connection also suggests its models.
+- Changing Jellyfin's address in the settings forgets its saved API key, as for the LLM and slskd: a
+  saved key only goes to the server it was entered for.
+
+### Fixed
+
+- In the setup wizard, the models of an LLM server that needs a key could not be loaded: the key just
+  typed was not sent.
+
 ## [0.1.0] - 2026-12-19
 
 First public version.

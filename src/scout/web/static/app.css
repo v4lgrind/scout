@@ -340,6 +340,10 @@ tbody th a { font-weight: 800; }
 .housekeeping h2 { margin: 0; font-size: var(--fs-lg); }
 .housekeeping ul { margin: 0; }
 .housekeeping li { overflow-wrap: anywhere; }
+/* A connection test can take 15 s: show that it is running. */
+.connection button { align-self: flex-start; }
+.connection button.htmx-request { opacity: 0.6; cursor: progress; }
+.connection button.htmx-request::after { content: " …"; }
 .notify-test { margin-top: 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
 .empty h2 { margin-top: 0; }
 .empty p + p { margin-top: 0.5rem; }

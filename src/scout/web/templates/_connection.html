@@ -1,0 +1,4 @@
+<span class="{{ "notice" if result.ok else "error" }}">{{ "✔" if result.ok else "✖" }} {{ result.message }}</span>
+{% if result.models %}<datalist id="llm-models" hx-swap-oob="true">
+{% for m in result.models %}<option value="{{ m }}"></option>{% endfor %}
+</datalist>{% endif %}

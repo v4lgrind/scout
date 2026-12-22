@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response
 
+from ..connections import REQUIRED
 from ..db import kv_get, kv_set
 from ..i18n import pick_language, set_language
 from ..scheduler import Runner
@@ -23,7 +24,7 @@ from .auth import password_is_set
 
 SESSION_COOKIE = "mr_session"
 OPEN_PATHS = ("/healthz",)
-SETUP_PATHS = ("/setup", "/setup/models")
+SETUP_PATHS = ("/setup", *(f"/setup/test/{service}" for service in REQUIRED))
 LOGIN_PATHS = ("/login", "/logout")
 
 
