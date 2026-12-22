@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
 ### Changed
 
 - The run page shows how far a run is: valid tracks out of the total, what Scout is doing (waiting for
@@ -94,6 +96,7 @@ First public version.
   The privacy section now says the history goes to the configured LLM.
 - Default playlist description no longer says "self-hosted LLM".
 
-[Unreleased]: https://github.com/v4lgrind/scout/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/v4lgrind/scout/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/v4lgrind/scout/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/v4lgrind/scout/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/v4lgrind/scout/releases/tag/v0.1.0
