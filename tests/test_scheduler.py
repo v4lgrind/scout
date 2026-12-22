@@ -609,3 +609,16 @@ def test_retry_is_refused_while_a_pass_runs_or_without_slskd(conn, monkeypatch):
         assert h.runner.retry_downloads(1) is None
     assert DownloadHarness(conn, monkeypatch).runner.retry_downloads(1) is None
     assert {r[0] for r in conn.execute("SELECT status FROM downloads")} == {"missing"}
+
+
+def test_older_downloads_are_tagged_in_the_background_and_a_failure_is_only_logged(conn, monkeypatch):
+    h = DownloadHarness(conn, monkeypatch, **SLSKD)
+    calls = []
+
+    def complete(deps):
+        calls.append(h.runner.downloads_running())  # never while a pass files tracks
+        raise RuntimeError("ListenBrainz down")
+
+    monkeypatch.setattr(sched.download_job, "complete_tags", complete)
+    h.runner.complete_tags()
+    assert calls == [True] and not h.runner.downloads_running()

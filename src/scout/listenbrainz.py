@@ -33,10 +33,18 @@ class PopularRecording:
     listen_count: int
 
 
+COVER_ART = "https://coverartarchive.org"
+
+
 @dataclass(frozen=True)
 class RecordingInfo:
     length_s: int | None
     album: str | None
+    album_artist: str | None = None
+    year: int | None = None
+    release_mbid: str | None = None
+    release_group_mbid: str | None = None
+    cover_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -222,8 +230,17 @@ class ListenBrainzClient:
             data = self._json("GET", "/1/metadata/recording/", params=params) or {}
             for mbid, meta in data.items():
                 length_ms = (meta.get("recording") or {}).get("length")
-                album = (meta.get("release") or {}).get("name")
-                out[mbid] = RecordingInfo(round(length_ms / 1000) if length_ms else None, album or None)
+                release = meta.get("release") or {}
+                cover, cover_release = release.get("caa_id"), release.get("caa_release_mbid")
+                out[mbid] = RecordingInfo(
+                    round(length_ms / 1000) if length_ms else None,
+                    release.get("name") or None,
+                    album_artist=release.get("album_artist_name") or None,
+                    year=release.get("year") or None,
+                    release_mbid=release.get("mbid") or None,
+                    release_group_mbid=release.get("release_group_mbid") or None,
+                    cover_url=f"{COVER_ART}/release/{cover_release}/{cover}-500.jpg" if cover and cover_release else None,
+                )
         return out
 
     def validate_token(self) -> str | None:

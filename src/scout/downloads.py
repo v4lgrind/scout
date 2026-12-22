@@ -60,6 +60,12 @@ def unfinished(conn: sqlite3.Connection) -> list[Download]:
     return [Download(**dict(r)) for r in rows]
 
 
+def filed(conn: sqlite3.Connection) -> list[Download]:
+    """Every downloaded track, of any run, with where it was filed."""
+    rows = conn.execute(f"{_SELECT} WHERE d.status = 'done' AND d.path IS NOT NULL ORDER BY d.suggestion_id")
+    return [Download(**dict(r)) for r in rows]
+
+
 def update(conn: sqlite3.Connection, suggestion_id: int, now_ts: int, **fields: object) -> bool:
     """Change a track's download state; False if the row is gone (the user started over)."""
     unknown = set(fields) - _COLUMNS

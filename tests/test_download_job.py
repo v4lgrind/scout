@@ -1,3 +1,5 @@
+import pytest
+
 import test_pipeline
 from scout import downloads
 from scout.db import connect, migrate
@@ -101,3 +103,67 @@ def test_a_missing_slskd_folder_stops_the_pass_before_any_download(conn):
                                                        "SLSKD_URL": "http://slskd", "SLSKD_API_KEY": "k"})
     with pytest.raises(FileNotFoundError, match="not mounted"):
         run(deps, 1, 1, sleep=lambda s: None)
+
+
+def cover_client(reply):
+    import httpx
+
+    return httpx.Client(transport=httpx.MockTransport(reply))
+
+
+def test_a_cover_is_fetched_through_redirects_and_only_if_it_is_an_image():
+    import httpx
+
+    from scout.download_job import fetch_cover
+
+    def reply(request):
+        if request.url.host == "coverartarchive.org":
+            return httpx.Response(307, headers={"Location": "https://archive.org/x.jpg"})
+        return httpx.Response(200, content=b"jpeg", headers={"Content-Type": "image/jpeg"})
+
+    url = "https://coverartarchive.org/release/r/1-500.jpg"
+    assert fetch_cover(cover_client(reply), url) == b"jpeg"
+    assert fetch_cover(cover_client(lambda r: httpx.Response(404)), url) is None
+    page = httpx.Response(200, content=b"<html>", headers={"Content-Type": "text/html"})
+    assert fetch_cover(cover_client(lambda r: page), url) is None
+
+    def down(request):
+        raise httpx.ConnectError("down")
+
+    assert fetch_cover(cover_client(down), url) is None
+
+
+class Recordings:
+    def __init__(self, fail=False):
+        self.fail, self.asked = fail, []
+
+    def recording_info(self, mbids):
+        from scout.listenbrainz import RecordingInfo
+
+        self.asked.append(mbids)
+        if self.fail:
+            raise RuntimeError("ListenBrainz down")
+        return {m: RecordingInfo(100, "Album", album_artist="A", year=2001, release_mbid="rel") for m in mbids}
+
+
+def test_tracks_filed_by_an_older_version_get_the_missing_tags_once(conn, tmp_path):
+    import mutagen
+
+    from scout.download_job import complete_tags
+    from test_tags import minimal_flac
+
+    library = FakeJellyfin({})
+    deps = deps_with_run(conn, library)
+    path = minimal_flac(tmp_path / "a.flac")
+    downloads.update(conn, 1, 1, status="done", path=str(path))
+    downloads.update(conn, 2, 1, status="done", path=str(tmp_path / "moved-to-the-library.flac"))
+    deps.lb = Recordings(fail=True)
+    with pytest.raises(RuntimeError):
+        complete_tags(deps)  # tried again at the next start
+
+    deps.lb = Recordings()
+    assert complete_tags(deps) == 1
+    tags = mutagen.File(path)
+    assert tags["albumartist"] == ["A"] and tags["date"] == ["2001"] and tags["title"] == ["T0"]
+    assert deps.lb.asked == [["r0"]] and library.scans == 1
+    assert complete_tags(deps) == 0 and len(deps.lb.asked) == 1 and library.scans == 1

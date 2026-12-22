@@ -21,7 +21,7 @@ ListenBrainz history --> LLM (any OpenAI-compatible API)
    slskd downloads it --> Jellyfin playlist "Scout"
 ```
 
-Once the playlist is published, Scout searches each track on Soulseek (FLAC first, else MP3 at 256 kbps or more, with the right length and no remix or live version unless asked), downloads it, files it as `Artist/Album/` in the discoveries folder with MusicBrainz tags, and fills the Jellyfin playlist "Scout". It tries up to 3 files per track and gives up on a pass after 2 hours; the next night it retries the missing tracks once, and the week page has a **Retry** button.
+Once the playlist is published, Scout searches each track on Soulseek (FLAC first, else MP3 at 256 kbps or more, with the right length and no remix or live version unless asked), downloads it, files it as `Artist/Album/` in the discoveries folder with MusicBrainz tags and the album cover, and fills the Jellyfin playlist "Scout". It tries up to 3 files per track and gives up on a pass after 2 hours; the next night it retries the missing tracks once, and the week page has a **Retry** button.
 
 The run happens on Sunday at 21:00 (Europe/Paris by default). A playlist needs at least 60 % of its tracks (30 of the default 50) to be published. If a step fails, it retries hourly, up to 6 times, then keeps last week's playlist and sends a notification.
 
@@ -244,6 +244,7 @@ docker compose exec scout scout eval --model <name>
 ## Privacy
 
 - The public playlist contains only tracks, the title and the description. LLM reasons and statistics stay local.
+- Album covers come from the [Cover Art Archive](https://coverartarchive.org), which sees which album is asked for.
 - The MusicBrainz User-Agent is `scout/<version> ( <repo url> )` and contains no personal data.
 - Your listening history (top artists and played titles) is sent to the LLM you configure: it stays on your network with a local server, and goes to the provider with a cloud API such as OpenRouter.
 

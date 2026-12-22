@@ -123,7 +123,9 @@ def test_found_track_is_downloaded_moved_tagged_and_cleared_from_slskd(conn, tmp
     assert dest.exists() and not list(folders.incoming.rglob("*.flac"))
     assert slskd.removed == ["alice"]
     assert written == [(dest, {"artist": "Blur", "title": "Song 2", "album": "Blur",
-                                    "recording_mbid": "rec-Song 2", "artist_mbid": "art"})]
+                                    "recording_mbid": "rec-Song 2", "artist_mbid": "art",
+                                    "album_artist": None, "year": None, "release_mbid": None,
+                                    "release_group_mbid": None, "cover": written[0][1]["cover"]})]
     assert kv_get(conn, PASS_KEY) is None
 
 
