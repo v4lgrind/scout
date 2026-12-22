@@ -4,6 +4,7 @@ import random
 from datetime import UTC, datetime
 
 from fakes import FakeLB, FakeLLM, FakeMB
+from scout import __version__
 from scout.db import kv_get, kv_set
 from scout.history import sync_history
 from scout.library import JellyfinLibrary, LibraryUnavailable
@@ -241,7 +242,7 @@ def test_build_deps(conn):
     assert deps.llm.model == "other"
     assert deps.prompts.version == "v2"
     assert deps.lb._http is deps.mb._http is deps.llm._http
-    assert deps.mb._ua == "scout/0.1.0 ( https://github.com/v4lgrind/scout )"
+    assert deps.mb._ua == f"scout/{__version__} ( https://github.com/v4lgrind/scout )"
 
     jellyfin = {"JELLYFIN_URL": "http://jf", "JELLYFIN_API_KEY": "k", "JELLYFIN_USER": "me"}
     deps = build_deps(conn, Settings.load(conn, ENV | jellyfin))
